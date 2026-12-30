@@ -204,9 +204,12 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .modos button[aria-pressed="true"] { background: var(--tapete-claro); color: var(--claro); }
 .guia { min-height: 24px; font-weight: 550; }
 .guia.aviso { color: var(--luz); }
+.estado-consejo { width: fit-content; margin: 3px 0 7px; padding: 4px 10px; border: 1px solid rgb(47 124 168 / 0.55); border-radius: 999px; background: rgb(47 124 168 / 0.18); color: #bfe7f7; font-size: 12px; line-height: 1.35; font-weight: 800; letter-spacing: 0.055em; }
+.estado-consejo.provisional { border-style: dashed; border-color: rgb(255 215 102 / 0.75); background: rgb(255 215 102 / 0.12); color: var(--luz); }
 /* La jugada recomendada: tiene que leerse de reojo. */
 .orden { font-size: clamp(34px, 9vw, 52px); line-height: 1.02; font-weight: 800; font-stretch: 100%; letter-spacing: -0.02em; color: var(--luz); text-wrap: balance; }
 .orden:empty { display: none; }
+.orden.provisional { text-decoration: underline dotted rgb(255 215 102 / 0.7); text-underline-offset: 7px; }
 .recomendada { outline: 3px solid var(--luz); outline-offset: 2px; }
 .fila-farol .deshacer { margin-inline-start: -12px; }
 .fila-farol .nueva { margin-inline-end: auto; }
