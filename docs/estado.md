@@ -65,7 +65,7 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
 - **La seguridad no se ha rebajado:** se conservan las dos lecturas iguales, la confianza mínima 0,8, la paciencia de hasta 2 s ante lecturas dudosas y la distinción provisional/estable.
 - Se ha ampliado `test_shows_the_simulations_as_they_come` para comprobar que las tandas provisionales contienen una acción disponible y que la primera tanda respeta el nuevo tamaño.
 - En el commit `c020f89`, la CI de Rust ejecutó correctamente 56 pruebas del motor (36 unitarias y 20 de API), incluidas pruebas de all-in grande y apuestas enormes tras el flop. Esa prueba es de Ubuntu y no valida la captura visual ni el rendimiento en el Windows del usuario.
-- La CI de Windows está definida, pero GitHub no muestra todavía una ejecución asociada a esta rama de corrección; su resultado sigue pendiente.
+- **CI de Windows aprobada** en el commit `6651adb`: GitHub Actions (Windows Server 2025, Python 3.13) terminó con `161 passed, 2 skipped` en 11,04 s. También verificó `INICIAR.bat` desde una carpeta con espacios y acentos, que el servidor responde y que una segunda apertura no lanza otra instancia. Los commits posteriores de esta rama solo cambian documentación, así que el código y las pruebas actuales están cubiertos por esa ejecución.
 
 ### Cuellos de botella visuales que siguen pendientes
 
