@@ -268,7 +268,17 @@ thread_local! {
 /// Decide por el héroe y explica por qué. Si no es su turno, dice cómo va: cuántas veces ganaría y qué
 /// pueden llevar los demás, con `action` a `null` y sin opciones.
 pub fn think(plan: &Plan, h: &HandIn, opts: &ThinkOpts) -> Result<Value, String> {
-    let id = format!("{} {:?} {}", serde_json::to_string(h).map_err(|e| e.to_string())?, opts.raises, opts.friends);
+    // El acumulado solo se puede reutilizar si la situación y todos los ajustes que influyen
+    // en las simulaciones/descartes siguen iguales. En particular, el estilo cambia el margen
+    // de riesgo y puede haber descartado opciones que otro estilo todavía necesita comparar.
+    let id = format!(
+        "{} {:?} {} {:?} {}",
+        serde_json::to_string(h).map_err(|e| e.to_string())?,
+        opts.raises,
+        opts.friends,
+        opts.style,
+        opts.boards
+    );
     let (old, mut tally) = THOUGHT.take();
     if !opts.more || old != id {
         tally = Tally::default();
