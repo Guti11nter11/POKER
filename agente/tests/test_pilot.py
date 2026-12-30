@@ -17,6 +17,7 @@ def fast(monkeypatch):
     """La app de mentira responde al instante: no hace falta esperar como con una de verdad."""
     monkeypatch.setattr(pilot_module, "REACTION", 0.3)
     monkeypatch.setattr(pilot_module, "PATIENCE", 0.0)
+    monkeypatch.setattr(pilot_module, "SLICE", 0.0)
     monkeypatch.setattr(pilot_module.threading.Event, "wait", lambda self, t=None: self.is_set(), raising=False)
 
 
@@ -99,7 +100,7 @@ def make(brain, tmp_path, players=6, seed=2, **options):
     source = FakeSource(FakeApp(brain, players, seed=seed))
     source.advance()
     told, hands = [], []
-    options = Options(**{"play": True, "margin": 0, "samples": 400, "blinds": (10, 20), **options})
+    options = Options(**{"play": True, "margin": 0, "think": 0.001, "blinds": (10, 20), **options})
     pilot = Pilot(source, source, brain, Rivals(tmp_path / "r.json"), options, told.append, hands.append)
     return pilot, source, told, hands
 
@@ -132,7 +133,31 @@ def test_only_watches_when_not_playing(brain, tmp_path):
     for _ in range(6):
         pilot.tick()
     assert source.clicks == []
-    assert told[-1]["phase"] == "consejo" and told[-1]["decision"]["label"]
+    assert told[-1]["phase"] == "consejo" and told[-1]["analysis"]["label"]
+
+
+def test_shows_the_simulations_as_they_come(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path, play=False, think=0.2)
+    for _ in range(4):
+        pilot.tick()
+    live = [s for s in told if s["phase"] == "pensando"]
+    counts = [s["analysis"]["samples"] for s in live]
+    # Cada tanda se suma a la anterior y la jugada solo se da por buena al final.
+    assert len(counts) >= 2 and counts == sorted(set(counts)) and all(s["busy"] for s in live)
+    while told[-1]["phase"] != "consejo":
+        pilot.tick()
+    assert told[-1]["analysis"]["samples"] > counts[-1] and not told[-1]["busy"]
+
+
+def test_keeps_analysing_between_turns(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path, play=False)
+    source.view.my_turn = False
+    source.view.buttons = {}
+    source.version += 1
+    pilot.tick()
+    waiting = told[-1]
+    assert waiting["phase"] == "esperando" and source.clicks == []
+    assert 0 < waiting["analysis"]["equity"] < 1 and waiting["analysis"]["samples"] > 0
 
 
 def test_does_not_press_without_a_clear_reading(brain, tmp_path):

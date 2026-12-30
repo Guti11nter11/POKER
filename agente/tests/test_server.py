@@ -94,7 +94,7 @@ def test_plays_from_the_page(brain, tmp_path, monkeypatch):
         assert (await until(ws, lambda m: m["type"] == "estado"))["settings"]["blinds"] == [10, 20]
         await ws.send_json({"do": "empezar"})
         advice = await until(ws, lambda m: m["type"] == "piloto" and m["pilot"]["phase"] == "consejo")
-        assert advice["pilot"]["decision"]["choices"] and source.clicks == []
+        assert advice["pilot"]["analysis"]["choices"] and source.clicks == []
         async with http.get("/api/captura.jpg") as r:
             assert r.status == 200 and (await r.read())[:2] == b"\xff\xd8"
         await ws.send_json({"do": "jugar", "on": True})

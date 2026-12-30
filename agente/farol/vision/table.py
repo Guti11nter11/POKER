@@ -1,0 +1,1109 @@
+"""Convierte lo que se ve (cartas y textos sueltos) en una mesa de póker.
+
+No hay nada escrito para una app concreta: solo costumbres que casi todas comparten. Las cartas
+propias van abajo y juntas, las comunes en fila hacia el centro, los botones de jugar son varios y
+van alineados. Cuando algo no encaja se dice en `problems` y se baja la confianza; adivinar sale caro.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
+from itertools import pairwise
+
+import numpy as np
+
+from .cards import CardReader
+from .profile import Profile, Region, SeatRegions
+from .text import TextReader, find_amounts
+from .types import Box, Button, Seat, SeenCard, SeenText, TableView
+
+# --- geometría ------------------------------------------------------------------------------------
+
+
+def _center(b: Box) -> tuple[float, float]:
+    return b.x + b.w / 2, b.y + b.h / 2
+
+
+def _union(boxes: list[Box]) -> Box:
+    x0, y0 = min(b.x for b in boxes), min(b.y for b in boxes)
+    x1, y1 = max(b.x + b.w for b in boxes), max(b.y + b.h for b in boxes)
+    return Box(x0, y0, x1 - x0, y1 - y0)
+
+
+def _grow(b: Box, dx: float, dy: float) -> Box:
+    return Box(round(b.x - dx), round(b.y - dy), round(b.w + 2 * dx), round(b.h + 2 * dy))
+
+
+def _gap(a: Box, b: Box) -> tuple[float, float]:
+    """Hueco horizontal y vertical entre dos cajas. Negativo si se pisan en esa dirección."""
+    return max(a.x, b.x) - min(a.x + a.w, b.x + b.w), max(a.y, b.y) - min(a.y + a.h, b.y + b.h)
+
+
+def _distance(a: Box, b: Box) -> float:
+    dx, dy = _gap(a, b)
+    return math.hypot(max(0.0, dx), max(0.0, dy))
+
+
+def _covered(a: Box, b: Box) -> float:
+    """Qué parte de `a` cae dentro de `b`."""
+    dx, dy = _gap(a, b)
+    return dx * dy / max(1, a.w * a.h) if dx < 0 and dy < 0 else 0.0
+
+
+# --- palabras -------------------------------------------------------------------------------------
+
+_WORDS: dict[str, tuple[str, ...]] = {
+    "fold": (
+        "fold", "foldear", "retirarse", "retirarme", "retirar", "me retiro", "retiro", "no ir", "no voy", "tirar",
+        "tirarse", "tirar cartas", "me tiro", "tiro", "abandonar", "abandono", "desistir",
+    ),
+    "check": ("check", "chequear", "pasar", "paso"),
+    "call": ("call", "igualar", "igualo", "pagar", "pago", "ver", "veo", "ir", "voy", "cubrir"),
+    "bet": ("bet", "apostar", "apuesto", "apuesta"),
+    "raise": ("raise", "reraise", "re raise", "subir", "subo", "resubir", "resubo", "aumentar", "aumento", "elevar"),
+    "allin": (
+        "all in", "allin", "all", "todo", "con todo", "voy con todo", "ir con todo", "apostar todo", "apostarlo todo",
+        "meter todo", "jugar todo", "voy all in", "ir all in", "resto", "mi resto", "ir al resto", "voy al resto",
+    ),
+}  # fmt: skip
+_KIND = {w: kind for kind, words in _WORDS.items() for w in words}
+#: Rótulos que solo salen mientras se espera: lo que se marque se jugará solo cuando toque.
+_AHEAD = re.compile(r"\b(?:any|cualquiera?|auto|automatico|automaticamente|siempre|always)\b")
+#: Lo que se escribe junto a un rival que ya no juega o que lo ha metido todo.
+_OUT = re.compile(r"^(?:fold(?:ed|s)?|retirad[oa]|se retira|no va|abandona|fuera|out)$")
+_ALL = re.compile(r"^(?:all ?in|todo|con todo|resto)\b")
+_LINK = re.compile(r"(?:\s+(?:a|al|to|hasta|up to|de|por|by|min|max))+$")
+_POT = re.compile(r"\b(?:pot|bote|pozo|total)\b")
+_SIDE = re.compile(r"\b(?:side|lateral|secundario|paralelo)\b")
+_ROUND_BETS = re.compile(r"^(?:bets?|apuestas?)\b")
+_STACK_WORDS = re.compile(r"\b(?:stack|fichas?|chips?|saldo|balance|resto|cash)\b")
+_DEALER = {"d", "dealer", "btn", "bu", "button", "repartidor", "boton", "rep", "dealer button"}
+_SMALL_BLIND = re.compile(r"^(?:small(?: blind)?|sb|ciega pequena|cp)(?: \d[\d ]*)?$")
+#: Palabras de la mesa que nunca son el nombre de un jugador.
+_NOT_NAMES = re.compile(
+    r"^(?:pot|bote|pozo|total|main pot|side pot|bets?|apuestas?|ciegas?|blinds?|level|nivel|ante|hand|mano|game|"
+    r"partida|small blind|big blind|small|big|blind|ciega|ciega grande|ciega pequena|sb|bb|cg|cp|dealer|repartidor|"
+    r"btn|pre ?flop|your turn|tu turno|te toca|posts?|to act|"
+    r"flop|turn|river|showdown|winner|ganador|gana|min|max|speed|velocidad|table|mesa|time|tiempo|rake|empty|vacio|libre|"
+    r"sit here|sentarse|sientate|stack|fichas|chips|pasa|va|sube|no va|iguala|se retira|net|neto|history|historial|"
+    r"high card|(?:one |two )?pairs?|pair of \w+|three of a kind|straight|flush|full house|four of a kind|offsuit|"
+    r"suited|(?:\w+ )?(?:wins?|won|lost|gana|pierde)|"
+    r"straight flush|royal flush|carta alta|(?:dobles? )?parejas?|trio|escalera|color|full|poker|escalera de color|"
+    r"(?:you |tu )?(?:lose|ganas|has ganado|pierdes))$"
+)
+#: Lo que pone la app en el sitio propio.
+_ME = re.compile(r"\b(?:you|your|yo|tu|tus|mi|mis|my|me|hero|usted)\b")
+
+
+#: Palabras que delatan una frase, no un nombre: «In for 5», «Raise to 20».
+_SMALL_WORDS = re.compile(r"\b(?:in|for|to|of|at|por|con|en|al|de)\b|^(?:your|tu|tus|mi|my)\b")
+
+
+@lru_cache(maxsize=2000)
+def _plain(text: str) -> str:
+    """Minúsculas, sin tildes ni signos, para comparar palabras."""
+    s = unicodedata.normalize("NFKD", text.lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9/|&]+", " ", s).strip()
+
+
+def _edits(a: str, b: str) -> int:
+    """Letras que hay que cambiar, poner o quitar para pasar de una palabra a la otra."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        previous, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (x != y))
+    return row[-1]
+
+
+def _kind(word: str) -> tuple[str, bool] | None:
+    """Acción que nombra una palabra y si casa exactamente. Tolera una letra mal leída, dos si es larga."""
+    if word in _KIND:
+        return _KIND[word], True
+    best: dict[str, int] = {}
+    for w, kind in _KIND.items():
+        slack = 0 if len(w) < 4 else 1 if len(w) < 8 else 2
+        if slack and abs(len(w) - len(word)) <= slack and (d := _edits(word, w)) <= slack:
+            best[kind] = min(d, best.get(kind, 9))
+    if not best:
+        return None
+    least = min(best.values())
+    kinds = [k for k, d in best.items() if d == least]
+    # «Pazar» puede ser «pasar» o «pagar»: si hay dos acciones posibles, no vale.
+    return (kinds[0], False) if len(kinds) == 1 else None
+
+
+def _unmix(m: re.Match) -> str:
+    """«Ca11» es «Call» y «F0ld» es «Fold», pero solo si así sale una palabra conocida."""
+    word = m[0].replace("1", "l").replace("0", "o")
+    return word if _plain(word) in _KIND else m[0]
+
+
+@dataclass(frozen=True)
+class Label:
+    """Lo que dice un rótulo de acción."""
+
+    kinds: tuple[str, ...]
+    amount: float | None
+    #: Todas sus palabras se han leído bien.
+    exact: bool
+    #: Es una casilla para decidir por adelantado, no un botón de jugar.
+    ahead: bool
+
+
+@lru_cache(maxsize=2000)
+def read_label(text: str) -> Label | None:
+    """Entiende un texto como rótulo de acción, o `None` si dice cualquier otra cosa."""
+    text = re.sub(r"^\W*F\d{1,2}\W+", "", text)  # tecla rápida: «F3 Raise»
+    text = re.sub(r"\S*[A-Za-z][01]\S*|\S*[01][A-Za-z]\S*", _unmix, text)
+    spans = find_amounts(text)
+    amount = spans[0][0] if spans else None
+    rest = text
+    for _, start, end, _ in reversed(spans):
+        rest = rest[:start] + " " + rest[end:]
+    s = _plain(rest)
+    if not s or len(s) > 40:
+        return None
+    parts = [p for p in re.split(r"\s*(?:[/|&]|\bo\b|\bor\b|\by\b|\band\b)\s*", s) if p]
+    ahead = bool(_AHEAD.search(s))
+    kinds, exact = [], True
+    for part in parts:
+        part = _LINK.sub("", re.sub(r"\s+", " ", _AHEAD.sub("", part)).strip())
+        if not part and ahead:
+            continue
+        if ahead:
+            # «Fold to any bet», «Igualar cualquier apuesta».
+            part = _LINK.sub("", re.sub(r"\s+(?:bet|apuesta)$", "", part))
+        known = _kind(part)
+        if known is None:
+            return None
+        kinds.append(known[0])
+        exact &= known[1]
+    if not kinds:
+        return None
+    ahead |= "fold" in kinds and "check" in kinds
+    return Label(tuple(dict.fromkeys(kinds)), amount, exact, ahead)
+
+
+@lru_cache(maxsize=2000)
+def pure_amount(text: str) -> float | None:
+    """Valor de un texto que es solo una cantidad («$4,980», «35 BB», «Fichas: 500»)."""
+    spans = find_amounts(text)
+    if len(spans) != 1:
+        return None
+    value, start, end, _ = spans[0]
+    rest = _STACK_WORDS.sub("", _plain(text[:start] + " " + text[end:])).strip()
+    return value if not rest else None
+
+
+def _pot_amount(t: SeenText) -> tuple[float, float] | None:
+    """Cantidad de un rótulo de bote: la que va detrás de la palabra, o si no la de delante."""
+    word = _POT.search(t.text.lower())
+    spans = [(start, value) for value, start, *_ in find_amounts(t.text) if value is not None]
+    if not spans:
+        return None
+    after = [value for start, value in spans if word and start >= word.end()]
+    return (after[0] if after else spans[-1][1]), t.score
+
+
+def _first_amount(texts: list[SeenText]) -> tuple[float, float] | None:
+    """Primera cantidad de unos textos y la puntuación con la que se leyó."""
+    for t in texts:
+        for value, *_ in find_amounts(t.text):
+            if value is not None:
+                return value, t.score
+    return None
+
+
+# --- mesa -----------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Plate:
+    """Nombre y fichas de un jugador, juntos."""
+
+    box: Box
+    name: SeenText
+    #: Las fichas, o lo que la app ponga en su sitio («All-in», «Fold»).
+    stack: SeenText
+
+    @property
+    def chips(self) -> float | None:
+        return 0.0 if _ALL.match(_plain(self.stack.text)) else pure_amount(self.stack.text)
+
+    @property
+    def folded(self) -> bool:
+        return bool(_OUT.match(_plain(self.stack.text)))
+
+
+def _touch(a: _Plate, b: _Plate) -> bool:
+    return max(_gap(a.box, b.box)) < 0
+
+
+@dataclass
+class _Buttons:
+    """Resultado de buscar los botones."""
+
+    found: dict[str, Button] = field(default_factory=dict)
+    score: float = 0.0
+    #: Hay botones, pero son casillas para decidir por adelantado o están apagados.
+    waiting: bool = False
+    used: list[SeenText] = field(default_factory=list)
+
+
+class TableReader:
+    """Lee mesas con `interpret`. Los modelos se abren la primera vez que hacen falta."""
+
+    def __init__(self, threads: int = 2, cards: CardReader | None = None, texts: TextReader | None = None):
+        self.cards = cards or CardReader(threads)
+        self.texts = texts or TextReader(threads)
+
+    def interpret(self, img: np.ndarray, profile: Profile | None = None) -> TableView:
+        """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte."""
+        height, width = img.shape[:2]
+        return _Table(self, img, (width, height), profile or Profile()).read()
+
+
+class _Table:
+    """Una captura mientras se interpreta."""
+
+    def __init__(self, reader: TableReader, img: np.ndarray, size: tuple[int, int], profile: Profile):
+        self.reader, self.img, self.size, self.profile = reader, img, size, profile
+        self.view = TableView()
+        self.board: list[SeenCard] = []
+        self.hole: list[SeenCard] = []
+        self.own: Box | None = None
+        self.middle = (size[0] / 2, 0.42 * size[1])
+        #: Las comunes están a medio salir o falta alguna por leer.
+        self.torn = False
+
+    @cached_property
+    def _everywhere(self) -> tuple[list[SeenCard], list[SeenCard]]:
+        """Cartas y botones de repartidor de toda la imagen. Es lo que más tarda: solo si hace falta."""
+        return self.reader.cards.scan(self.img)
+
+    def read(self) -> TableView:
+        view, profile = self.view, self.profile
+        known = len(profile.hole) == 2 and len(profile.board) == 5
+        known = known and bool(profile.seats) and all(s.cards for s in profile.seats)
+        if not known:
+            view.cards = list(self._everywhere[0])
+        view.texts = self.reader.texts.find(self.img)
+        faces = [c for c in view.cards if c.code != "??"]
+        backs = [c for c in view.cards if c.code == "??"]
+        self._find_board(faces)
+        self._find_hole(faces)
+        self.torn |= self._being_dealt(faces)
+        if known:
+            view.cards = [*self.hole, *self.board]
+            faces = list(view.cards)
+        if not self.board and len(profile.board) != 5 and self.own and len(backs) >= 2:
+            # Sin comunes a la vista, el centro es el de todas las cartas repartidas.
+            self.middle = _center(_union([self.own, *(c.box for c in backs)]))
+        free = [t for t in view.texts if not self._on_card(t, faces)]
+        buttons = self._find_buttons(free, faces + backs)
+        view.buttons, view.my_turn = buttons.found, bool(buttons.found)
+        free = self._find_pot([t for t in free if t not in buttons.used])
+        shown = [c for c in faces if c not in self.hole and c not in self.board]
+        if profile.seats:
+            self._known_players(free, backs + shown)
+        else:
+            self._find_players(free, backs + shown)
+        self._known_hero()
+        view.to_call = self._to_call()
+        self._judge(buttons)
+        return view
+
+    # --- regiones fijas del perfil
+
+    def _area(self, region: Region) -> Box:
+        return self.profile.to_box(region, self.size)
+
+    def _inside(self, region: Region) -> list[SeenText]:
+        """Textos de una región fija. Si en la pasada general no salió ninguno, se mira de cerca."""
+        box = self._area(region)
+        return [t for t in self.view.texts if _covered(t.box, box) > 0.6] or self.reader.texts.find(self.img, box)
+
+    def _marked(self, region: Region) -> bool:
+        """¿Está el botón de repartidor en esa región?"""
+        texts = [t for t in self.view.texts if _covered(t.box, self._area(region)) > 0.6]
+        return (
+            any(_plain(t.text) in _DEALER for t in texts) or self.reader.cards.disc(self.img, self._area(region)) > 0.5
+        )
+
+    # --- cartas
+
+    @staticmethod
+    def _rows(cards: list[SeenCard]) -> list[list[SeenCard]]:
+        """Agrupa cartas vecinas de la misma altura en filas de izquierda a derecha."""
+        rows: list[list[SeenCard]] = []
+        for c in sorted(cards, key=lambda c: c.box.x + c.box.w / 2):
+            for row in rows:
+                last = row[-1].box
+                ratio = c.box.h / last.h
+                dy = abs(_center(c.box)[1] - _center(last)[1])
+                if 0.78 < ratio < 1.28 and dy < 0.35 * last.h and _gap(last, c.box)[0] < 0.75 * last.h:
+                    row.append(c)
+                    break
+            else:
+                rows.append([c])
+        return rows
+
+    def _find_board(self, faces: list[SeenCard]) -> None:
+        width, height = self.size
+        if len(self.profile.board) == 5:
+            slots = [self._area(r) for r in self.profile.board]
+            self.middle = _center(_union(slots))
+            seen = [self.reader.cards.read(self.img, box) for box in slots]
+            shown = [c is not None and c.code != "??" for c in seen]
+            self.board = [c for c, ok in zip(seen, shown) if ok]
+            # Se reparten de izquierda a derecha: un hueco antes de una carta es una carta sin leer.
+            self.torn = shown != sorted(shown, reverse=True)
+        else:
+            rows = [r for r in self._rows(faces) if 3 <= len(r) <= 5]
+
+            def rank(row: list[SeenCard]) -> float:
+                box = _union([c.box for c in row])
+                x, y = _center(box)
+                return 3 * box.h / height - abs(x / width - 0.5) - abs(y / height - 0.45)
+
+            if rows:
+                self.board = self._complete(max(rows, key=rank), faces)
+        self.view.board = [c.code for c in self.board]
+        if self.board:
+            self.view.regions["board"] = [c.box for c in self.board]
+            self.middle = _center(_union([c.box for c in self.board]))
+
+    def _complete(self, row: list[SeenCard], faces: list[SeenCard]) -> list[SeenCard]:
+        """Mira en los huecos de la fila y a sus lados: una carta común sin ver lo cambia todo."""
+        step = min(b.box.x - a.box.x for a, b in pairwise(row))
+        wide, tall = (round(float(np.median([getattr(c.box, k) for c in row]))) for k in "wh")
+        if step < 0.5 * wide:
+            return row
+        slots = []
+        for a, b in pairwise(row):
+            missing = round((b.box.x - a.box.x) / step) - 1
+            slots += [a.box.x + (k + 1) * (b.box.x - a.box.x) / (missing + 1) for k in range(missing)]
+        between = len(slots)
+        slots += [row[-1].box.x + step, row[0].box.x - step]
+        y = round(float(np.median([c.box.y for c in row])))
+        found = list(row)
+        for k, x in enumerate(slots):
+            box = Box(round(x), y, wide, tall)
+            if len(found) == 5 or box.x < 0 or box.x + wide > self.size[0]:
+                continue
+            if any(_covered(c.box, box) > 0.3 for c in faces):
+                continue
+            card = self.reader.cards.read(self.img, box)
+            if card is not None and card.code != "??":
+                found.append(card)
+            elif k < between:
+                self.torn = True
+        return sorted(found, key=lambda c: c.box.x)
+
+    def _being_dealt(self, faces: list[SeenCard]) -> bool:
+        """Una o dos cartas en medio de la mesa: están saliendo las comunes y todavía no se ven todas."""
+        width, height = self.size
+        for c in faces:
+            x, y = _center(c.box)
+            if c not in self.hole and c not in self.board and self.hole and not self.board:
+                level = abs(y - self.middle[1]) < 0.12 * height and abs(x - self.middle[0]) < 0.25 * width
+                if level and c.box.y + c.box.h < min(h.box.y for h in self.hole):
+                    return True
+        return False
+
+    def _find_hole(self, faces: list[SeenCard]) -> None:
+        width, height = self.size
+        if len(self.profile.hole) == 2:
+            seen = [self.reader.cards.read(self.img, self._area(r)) for r in self.profile.hole]
+            self.hole = [c for c in seen if c is not None and c.code != "??"]
+        else:
+            top = min((c.box.y for c in self.board), default=0)
+            rows = self._rows([c for c in faces if c not in self.board])
+
+            def rank(row: list[SeenCard]) -> float:
+                box = _union([c.box for c in row])
+                x, y = _center(box)
+                return y / height - 0.8 * abs(x / width - 0.5) + 0.8 * box.h / height
+
+            pairs = [r for r in rows if len(r) == 2]
+            pairs = [p for p in pairs if _union([c.box for c in p]).y > top] or pairs
+            # Sin pareja se acepta una carta sola, pero solo donde estarían las propias.
+            alone = []
+            for row in rows:
+                x, y = _center(row[0].box)
+                if len(row) == 1 and y > 0.55 * height and abs(x / width - 0.5) < 0.2:
+                    alone.append(row)
+            self.hole = max(pairs or alone, key=rank, default=[])
+        self.view.hole = [c.code for c in self.hole]
+        if self.hole:
+            self.view.regions["hole"] = [c.box for c in self.hole]
+            self.own = _union([c.box for c in self.hole])
+
+    @staticmethod
+    def _on_card(text: SeenText, faces: list[SeenCard]) -> bool:
+        """El número impreso en una carta también es texto, pero no dice nada de la mesa."""
+        enough = 0.5 if len(_plain(text.text)) <= 2 else 0.9
+        return any(_covered(text.box, c.box) > enough for c in faces) and read_label(text.text) is None
+
+    # --- botones
+
+    def _find_buttons(self, texts: list[SeenText], cards: list[SeenCard]) -> _Buttons:
+        height = self.size[1]
+        floor = min(self.own.y, 0.72 * height) if self.own else 0.42 * height
+        if self.profile.buttons:
+            # Con dos botones no salen donde con tres: de lo aprendido vale la zona, no el sitio de cada uno.
+            zone = _union([self._area(r) for r in self.profile.buttons.values()])
+            zone = _grow(zone, 1.5 * zone.h, 0.5 * zone.h)
+            texts, floor = [t for t in texts if _covered(t.box, zone) > 0.6], 0
+        labels: list[tuple[SeenText, Label]] = []
+        for t in texts:
+            label = read_label(t.text)
+            # Encima de una carta no hay botones: es la última jugada de ese jugador.
+            if label and _center(t.box)[1] > floor and all(_covered(t.box, _grow(c.box, 3, 3)) < 0.6 for c in cards):
+                labels.append((t, label))
+
+        def kinds(group: list[tuple[SeenText, Label]]) -> int:
+            return len({k for _, lab in group for k in lab.kinds})
+
+        groups = [g for g in self._aligned(labels) if kinds(g) >= 2]
+        if not groups:
+            return _Buttons()
+        group = max(groups, key=lambda g: (kinds(g), _union([t.box for t, _ in g]).y))
+        framed = [g for g in group if self._framed(g[0].box)]
+        if kinds(framed) >= 2:
+            # «Marta: Fold» escrito cerca de los botones no es un botón: ni recuadro ni a la misma altura.
+            level = [_center(t.box)[1] for t, _ in framed]
+            group = [g for g in group if g in framed or min(abs(_center(g[0].box)[1] - y) for y in level) < g[0].box.h]
+        out, sures = _Buttons(), {}
+        rotulos = [t for t, _ in group]
+        numbers = [t for t in texts if pure_amount(t.text) is not None]
+        for t, label in sorted(group, key=lambda g: g[1].amount is None):
+            text, box, amount, score = t.text, t.box, label.amount, t.score
+            out.used.append(t)
+            if amount is None and (other := self._amount_for(t, numbers, rotulos)):
+                amount, box, text = pure_amount(other.text), _union([box, other.box]), f"{text} {other.text}"
+                score = other.score
+                numbers.remove(other)
+                out.used.append(other)
+            # Una palabra que está en la lista ya se confirma sola.
+            sure = 0.75 + 0.25 * t.score if label.exact else 0.4 + 0.4 * t.score
+            if amount is not None and {"call", "allin"} & set(label.kinds):
+                # En las cifras lo que cuenta es que salga lo mismo leyéndolas de otra manera.
+                same = score > 0.4 and self._twice(t if label.amount is not None else other, amount)
+                sure = min(sure, max(score, 0.9) if same else 0.4)
+            for kind in label.kinds:
+                if kind not in out.found:
+                    out.found[kind] = Button(kind, text, box, amount)
+                    sures[kind] = sure
+        needed = [k for k in ("fold", "check", "call") if k in sures]
+        if "check" not in sures and "call" not in sures and "allin" in sures:
+            needed.append("allin")
+        out.score = min((sures[k] for k in needed), default=0.6)
+        tall = max(t.box.h for t in rotulos)
+        near = _grow(_union([t.box for t in rotulos]), 6 * tall, 3 * tall)
+        ahead = any(lab.ahead and _covered(t.box, near) > 0.5 for t in texts if (lab := read_label(t.text)))
+        if ahead or self._dimmed(rotulos, out.found):
+            return _Buttons(waiting=True, used=out.used)
+        self.view.regions["buttons"] = [b.box for b in out.found.values()]
+        return out
+
+    def _framed(self, box: Box) -> bool:
+        """¿Está el rótulo dentro de un recuadro, como en un botón?"""
+
+        def edges(strip: np.ndarray) -> np.ndarray:
+            # Cada línea contra la de dos más allá: en un borde recto cambian casi todos sus puntos a la vez.
+            change = np.abs(strip[2:] - strip[:-2]).mean(2)
+            return np.flatnonzero(np.quantile(change, 0.25, axis=1) > 5) + 1
+
+        img, h, margin = self.img, box.h, round(0.3 * box.h)
+        y0, x0 = max(0, box.y - 3 * h), max(0, box.x - 12 * h)
+        column = img[y0 : box.y + 4 * h, box.x : box.x + box.w].astype(np.int16)
+        row = img[max(0, box.y - margin) : box.y + h + margin, x0 : box.x + box.w + 12 * h].astype(np.int16)
+        ys, xs = edges(column) + y0, edges(row.transpose(1, 0, 2)) + x0
+        return bool(
+            (ys <= box.y + 0.2 * h).any()
+            and (ys >= box.y + 0.8 * h).any()
+            and (xs <= box.x + 0.2 * h).any()
+            and (xs >= box.x + box.w - 0.2 * h).any()
+        )
+
+    def _twice(self, text: SeenText, amount: float) -> bool:
+        """Lee otra vez una cantidad con más margen y estirada: una cifra mal leída rara vez sale igual."""
+        width, height = self.size
+        b, d = text.box, max(1, round(0.08 * text.box.h))
+        wide = (max(0, b.x - d), max(0, b.y - d), min(width, b.x + b.w + d), min(height, b.y + b.h + d))
+        again = self.reader.texts.recognize(self.img, [wide])
+        again += self.reader.texts.recognize(self.img, [(b.x, b.y, b.x + b.w, b.y + b.h)], 1.25)
+        return all((lab.amount if (lab := read_label(s)) else pure_amount(s)) == amount for s, _ in again)
+
+    def _aligned(self, labels: list[tuple[SeenText, Label]]) -> list[list[tuple[SeenText, Label]]]:
+        """Junta rótulos en fila o en columna, de letra parecida y no muy separados."""
+        groups: list[list[tuple[SeenText, Label]]] = []
+        for item in labels:
+            merged = [item]
+            for g in [g for g in groups if any(self._side_by_side(item[0].box, t.box) for t, _ in g)]:
+                merged += g
+                groups.remove(g)
+            groups.append(merged)
+        return groups
+
+    def _side_by_side(self, a: Box, b: Box) -> bool:
+        h = max(a.h, b.h)
+        dx, dy = _gap(a, b)
+        # En un móvil de pie dos botones se reparten todo el ancho: se mide con el lado largo.
+        row = abs(_center(a)[1] - _center(b)[1]) < 1.1 * h and dx < 0.28 * max(self.size)
+        column = dx < 1.5 * h and dy < 4.5 * h
+        return (row or column) and h < 1.8 * min(a.h, b.h)
+
+    @staticmethod
+    def _amount_for(label: SeenText, numbers: list[SeenText], labels: list[SeenText]) -> SeenText | None:
+        """Cantidad escrita junto a un rótulo: en el renglón de al lado o a su derecha."""
+        a = label.box
+        best, least = None, 1.3
+        for n in numbers:
+            b = n.box
+            dx, dy = _gap(a, b)
+            h = max(a.h, b.h)
+            if abs(_center(a)[0] - _center(b)[0]) < 0.5 * max(a.w, b.w) + h and dy < 1.1 * h:
+                far = max(0.0, dy) / h
+            elif abs(_center(a)[1] - _center(b)[1]) < 0.5 * h and dx < 1.5 * h:
+                far = max(0.0, dx) / h
+            else:
+                continue
+            if far < least and all(o is label or _distance(o.box, b) >= _distance(a, b) for o in labels):
+                best, least = n, far
+        return best
+
+    def _dimmed(self, labels: list[SeenText], found: dict[str, Button]) -> bool:
+        """¿Están apagados? Muchas apps enseñan los botones siempre y solo los encienden en tu turno."""
+        if self.profile.look:
+            # Se sabe cómo son encendidos. Se apagan todos a la vez: con que uno siga igual, es el turno.
+            now = np.array([look(self.img, b.box) for b in found.values()], np.float32)
+            lit = np.array(list(self.profile.look.values()), np.float32)
+            gap = np.abs(now[:, None] - lit[None]).reshape(len(now), len(lit), 2, 3).mean(3)
+            return not bool(((gap[..., 0] < 32) & (gap[..., 1] < 40)).any())
+        contrast, hues, tinted = [], [], 0
+        for t in labels:
+            colors = np.array(look(self.img, t.box), np.float32)
+            ink, back = colors[:3], colors[3:]
+            contrast.append(abs(float(ink.mean() - back.mean())) / 255)
+            a, b = ink - ink.mean(), back - back.mean()
+            strong, size = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+            if size < 25:
+                continue
+            hues.append(b / size)
+            # Letra teñida del color de su propio botón: está a medio encender.
+            tinted += strong > 45 and float(a @ b) / (strong * size) > 0.8
+        varied = any(float(x @ y) < 0.5 for x in hues for y in hues)
+        return max(contrast) < 0.2 or (varied and tinted >= max(2, 0.67 * len(hues)))
+
+    # --- bote
+
+    def _by_hero(self, box: Box) -> bool:
+        """¿Está a la altura de las cartas propias, o por debajo? Entonces no es cosa del centro de la mesa."""
+        if not self.own or _center(self.own)[1] < self.middle[1]:
+            return False
+        return _center(box)[1] > self.own.y and abs(_center(box)[0] - _center(self.own)[0]) < 0.25 * self.size[0]
+
+    def _find_pot(self, texts: list[SeenText]) -> list[SeenText]:
+        """Bote de la mesa. Devuelve los textos que no son del bote."""
+        width, height = self.size
+        view = self.view
+        if self.profile.pot:
+            box = self._area(self.profile.pot)
+            view.regions["pot"] = [box]
+            if seen := _first_amount(self._inside(self.profile.pot)):
+                view.pot = seen[0]
+            return [t for t in texts if _covered(t.box, box) < 0.5]
+        numbers = [t for t in texts if pure_amount(t.text) is not None]
+        pots: list[tuple[float, float, list[SeenText], bool]] = []
+        bets: list[tuple[float, SeenText]] = []
+        gone: list[SeenText] = []
+        for t in texts:
+            x, y = _center(t.box)
+            dx, dy = abs(x - self.middle[0]), abs(y - self.middle[1])
+            if dx > 0.34 * width or dy > 0.35 * height or self._by_hero(t.box):
+                continue
+            s = _plain(t.text)
+            is_pot = bool(_POT.search(s)) and len(s) < 34
+            if not is_pot and not _ROUND_BETS.match(s):
+                continue
+            used, seen = [t], _pot_amount(t) if is_pot else _first_amount([t])
+            if seen is None:
+                near = self._amount_for(t, numbers, [t])
+                if near is None:
+                    gone.append(t)
+                    continue
+                seen = _first_amount([near])
+                used.append(near)
+            if seen and is_pot:
+                pots.append((math.hypot(dx, dy), seen[0], used, bool(_SIDE.search(s))))
+            elif seen:
+                bets.append((seen[0], t))
+        if pots:
+            main = min([p for p in pots if not p[3]] or pots, key=lambda p: p[0])
+            gone += [t for p in pots for t in p[2]]
+            total = main[1] + sum(p[1] for p in pots if p[3] and p is not main)
+            for bet, t in bets:
+                # «Total 120 · Apuestas 40»: lo de esta ronda va aparte y también está en juego.
+                dx, dy = _gap(t.box, main[2][0].box)
+                if dx < 0 and dy < 2 * t.box.h:
+                    total += bet
+                    gone.append(t)
+            view.pot = total
+            view.regions["pot"] = [_union([t.box for t in main[2]])]
+        else:
+            # Sin rótulo solo vale si hay una única cantidad junto a las comunes.
+            close = []
+            for t in numbers:
+                x, y = _center(t.box)
+                near = abs(x - self.middle[0]) < 0.1 * width and abs(y - self.middle[1]) < 0.16 * height
+                if near and not self._by_hero(t.box):
+                    close.append(t)
+            if len(close) == 1:
+                view.pot = pure_amount(close[0].text)
+                view.regions["pot"] = [close[0].box]
+                gone += close
+        return [t for t in texts if t not in gone]
+
+    # --- jugadores
+
+    @staticmethod
+    def _is_name(t: SeenText) -> bool:
+        s = _plain(t.text)
+        if sum(c.isalpha() for c in s) < 2 or len(s) > 22 or len(s.split()) > 3 or pure_amount(t.text) is not None:
+            return False
+        # «1. Escalera» es una lista y «Ana · Sube a 20», el resumen de lo que va pasando.
+        if re.match(r"\d+[.)]\s", t.text) or re.search(r"[·•|:;!?]", t.text):
+            return False
+        if _OUT.match(s) or _ALL.match(s) or read_label(t.text):
+            return False
+        for _, start, end, _ in reversed(find_amounts(t.text)):
+            s = _plain(t.text[:start] + " " + t.text[end:])
+        return not _NOT_NAMES.match(re.sub(r"\s*\d+$", "", s))
+
+    def _plates(self, texts: list[SeenText]) -> tuple[list[_Plate], list[_Plate]]:
+        """Parejas de nombre y fichas. Primero las que parecen de rivales y después todas las posibles.
+
+        Los rivales de una mesa llevan todos la misma placa: o las fichas debajo del nombre o en su mismo
+        renglón. Se busca de las dos maneras y gana la que casa a más jugadores.
+        """
+        names = [t for t in texts if self._is_name(t)]
+        # Un dibujo suelto se lee a veces como una cifra, pero con dudas.
+        numbers = [t for t in texts if pure_amount(t.text) is not None and t.score > (0.45 if len(t.text) > 1 else 0.8)]
+        # Quien no enseña sus fichas puede tener en su lugar «Fold» o «All-in».
+        states = [t for t in texts if _OUT.match(_plain(t.text)) or _ALL.match(_plain(t.text))]
+        styles = []
+        for in_row in (False, True):
+            plates = [p for t in texts if (p := self._split(t))] if in_row else []
+            for others in (numbers, states):
+                if others is states and not plates:
+                    break
+                links = [(cost, n, a) for n in names for a in others if (cost := self._link(n.box, a.box, in_row))]
+                used: list[SeenText] = [t for p in plates for t in (p.name, p.stack)]
+                for _, n, a in sorted(links, key=lambda k: k[0]):
+                    if n not in used and a not in used:
+                        used += [n, a]
+                        plates.append(_Plate(_union([n.box, a.box]), n, a))
+            styles.append(plates)
+        stacked, row = styles
+
+        def counted(plates: list[_Plate]) -> int:
+            return sum(pure_amount(p.stack.text) is not None for p in plates)
+
+        best = row if counted(row) > counted(stacked) else stacked
+        return best + self._same_height(names, best), stacked + row
+
+    @staticmethod
+    def _same_height(names: list[SeenText], plates: list[_Plate]) -> list[_Plate]:
+        """Nombres a la altura de otros jugadores y con la misma letra: son placas cuyas fichas no se han leído."""
+        out = []
+        for n in names:
+            if len(plates) < 2 or any(_covered(n.box, p.box) > 0.5 for p in plates):
+                continue
+            for p in plates:
+                a, b = n.box, p.name.box
+                if abs(_center(a)[1] - _center(b)[1]) < 0.3 * b.h and 0.8 < a.h / b.h < 1.25:
+                    out.append(_Plate(n.box, n, SeenText("", n.box, 0.0)))
+                    break
+        return out
+
+    @staticmethod
+    def _link(name: Box, other: Box, in_row: bool) -> float | None:
+        """Cómo de lejos están un nombre y lo que podría ser su cantidad; `None` si no van juntos."""
+        h = max(name.h, other.h)
+        dx, dy = _gap(name, other)
+        apart = abs(_center(name)[1] - _center(other)[1])
+        if h > 2.2 * min(name.h, other.h):
+            return None
+        if in_row:
+            # En medio puede haber un dibujo de fichas.
+            return 0.1 + max(0.0, dx) / h if apart < 0.4 * h and dx < 3.2 * h and other.x > name.x else None
+        if dy < 0.75 * h and dx < 0.2 * h and apart > 0.5 * h:
+            shift = min(abs(name.x - other.x), abs(_center(name)[0] - _center(other)[0]))
+            return 0.1 + max(0.0, dy) / h + 0.15 * shift / h
+        return None
+
+    def _split(self, t: SeenText) -> _Plate | None:
+        """«Felix 198»: nombre y fichas leídos de un tirón."""
+        spans = find_amounts(t.text)
+        if len(spans) != 1 or spans[0][0] is None or spans[0][1] < 2 or t.text[spans[0][2] :].strip():
+            return None
+        start = spans[0][1]
+        name = re.sub(r"(?:\s+\W*\w?\W*)+$", "", t.text[:start])
+        if not t.text[start - 1].isspace() and not re.search(r"[A-Za-zÀ-ÿ]{3}\W?$", name):
+            return None  # «2V.J4»: es la descripción de una mano
+        cut = round(t.box.w * start / len(t.text))
+        left = SeenText(name, Box(t.box.x, t.box.y, cut, t.box.h), t.score)
+        if not self._is_name(left) or _SMALL_WORDS.search(_plain(name)) or _POT.search(_plain(name)):
+            return None
+        return _Plate(
+            t.box, left, SeenText(t.text[start:], Box(t.box.x + cut, t.box.y, t.box.w - cut, t.box.h), t.score)
+        )
+
+    def _own_plate(self, plates: list[_Plate], candidates: list[_Plate]) -> _Plate | None:
+        """El sitio propio es el que está pegado a las cartas propias."""
+        width, height = self.size
+        if own := self.own:
+            close = [p for p in candidates if _distance(p.box, own) < 0.9 * own.h]
+            return min(close, key=lambda p: (not _ME.search(_plain(p.name.text)), _distance(p.box, own)), default=None)
+        low = [p for p in plates if _center(p.box)[1] > 0.6 * height and abs(_center(p.box)[0] / width - 0.5) < 0.2]
+        return max(low, key=lambda p: _center(p.box)[1], default=None)
+
+    def _deal(self, others: list[SeenCard], places: dict[int, Box], out: set[int]) -> tuple[dict[int, Box], list[Box]]:
+        """De quién es cada mano de los rivales (la placa más cercana) y las que se quedan sin dueño.
+
+        `out`: los que llevan escrito que se han retirado.
+        """
+        # Cada rival tiene dos cartas: una fila más larga son huecos de la mesa o un mazo.
+        rows = [r for r in self._rows([c for c in others if not self._beside_board(c)]) if len(r) <= 2]
+        hands = [_union([c.box for c in r]) for r in rows]
+        single = [len(r) == 1 for r in rows]
+        # Primero las parejas: un adorno que parece un dorso no le quita el sitio a una mano de verdad.
+        near = sorted((single[k], _distance(b, h), k, i) for k, h in enumerate(hands) for i, b in places.items())
+        holders: dict[int, Box] = {}
+        owned = set()
+        for alone, far, k, i in near:
+            if k not in owned and i not in holders and far < 1.1 * hands[k].h and not (alone and i in out):
+                holders[i] = hands[k]
+                owned.add(k)
+        lonely = []
+        for k, hand in enumerate(hands):
+            # Un dorso suelto y lejos de todos, cuando los demás tienen dos, también es un adorno.
+            if k in owned or (single[k] and not all(single)):
+                continue
+            if not self.own or _distance(hand, self.own) > 0.3 * self.own.h:
+                lonely.append(hand)
+        return holders, lonely
+
+    def _find_players(self, texts: list[SeenText], others: list[SeenCard]) -> None:
+        view, own = self.view, self.own
+        plates, candidates = self._plates(texts)
+        mine = self._own_plate(plates, candidates)
+        rivals = [p for p in plates if p is not mine and self._alike(p, mine) and not (mine and _touch(p, mine))]
+        hero = [b for b in (own, mine.box if mine else None) if b]
+        used = [p.box for p in rivals] + ([mine.box] if mine else [])
+        rest = [t for t in texts if _plain(t.text) in _DEALER or all(_covered(t.box, b) < 0.8 for b in used)]
+        places = {i: p.box for i, p in enumerate(rivals)}
+        out = self._said_out(rest, places, hero) | {i for i, p in enumerate(rivals) if p.folded}
+        holders, lonely = self._deal(others, places, out)
+        seats = []
+        for i, p in enumerate(rivals):
+            if p.chips == 0 and i not in holders:
+                continue  # ni fichas ni cartas: no está jugando, o no es un jugador
+            seat = Seat(p.box, p.name.text, p.chips, in_hand=(i in holders) if holders or lonely or i in out else None)
+            seat.regions = {"name": p.name.box, "stack": p.stack.box}
+            if i in holders:
+                seat.regions["cards"] = holders[i]
+            seats.append(seat)
+        # Una mano sin placa cerca es de un rival del que no se lee ni el nombre.
+        seats += [Seat(hand, in_hand=True, regions={"cards": hand}) for hand in lonely]
+        if mine:
+            view.hero_stack = mine.chips
+            view.regions["hero_stack"] = [mine.stack.box]
+        self._bets(rest, seats, hero, mine)
+        self._dealer(rest, seats, hero)
+        view.seats = self._clockwise(seats, own or (mine.box if mine else None))
+        self._dealer_from_blind(texts, hero)
+
+    def _known_players(self, texts: list[SeenText], others: list[SeenCard]) -> None:
+        """Rivales de un perfil: cada dato está siempre en el mismo sitio. Lo que no tenga sitio, se busca."""
+        view, profile = self.view, self.profile
+        seats: list[Seat] = []
+        fixed: list[SeatRegions] = []
+        for regions in profile.seats:
+            areas = {f: self._area(r) for f, r in vars(regions).items() if r}
+            if not areas:
+                continue
+            plate = [areas[f] for f in ("name", "stack") if f in areas]
+            seat = Seat(_union(plate or list(areas.values())), regions={k: areas[k] for k in areas if k != "dealer"})
+            if regions.name:
+                seat.name = " ".join(t.text for t in self._inside(regions.name)) or None
+            if regions.stack:
+                inside = self._inside(regions.stack)
+                seat.stack = (_first_amount(inside) or (None,))[0]
+                if any(_OUT.match(_plain(t.text)) for t in inside):
+                    seat.in_hand = False
+                elif seat.stack is None and any(_ALL.match(_plain(t.text)) for t in inside):
+                    seat.stack = 0.0
+            if regions.bet:
+                seat.bet = (_first_amount(self._inside(regions.bet)) or (0.0,))[0]
+            if regions.cards and seat.in_hand is None:
+                seat.in_hand = self.reader.cards.read(self.img, areas["cards"]) is not None
+            if regions.dealer and self._marked(regions.dealer):
+                seat.dealer = True
+                seat.regions["dealer"] = areas["dealer"]
+            seats.append(seat)
+            fixed.append(regions)
+
+        lacking = {i: s.box for i, (s, r) in enumerate(zip(seats, fixed)) if not r.cards and s.in_hand is None}
+        if lacking:
+            taken = [self._area(r.cards) for r in fixed if r.cards]
+            free = [c for c in others if all(_covered(c.box, b) < 0.5 for b in taken)]
+            out = self._said_out(texts, lacking, [self.own] if self.own else [])
+            holders = self._deal(free, lacking, out)[0]
+            for i in lacking:
+                if i in holders:
+                    seats[i].regions["cards"] = holders[i]
+                if i in out or holders or any(s.in_hand for s in seats):
+                    seats[i].in_hand = i in holders
+        # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía.
+        seats = [s for s in seats if s.name is not None or s.stack is not None or s.in_hand]
+
+        mine = None if profile.hero_stack else self._own_plate(*self._plates(texts))
+        if mine:
+            view.hero_stack = mine.chips
+            view.regions["hero_stack"] = [mine.stack.box]
+        stack = (
+            view.regions["hero_stack"][0] if mine else self._area(profile.hero_stack) if profile.hero_stack else None
+        )
+        hero = [b for b in (self.own, stack) if b]
+        used = [*hero, *(b for s in seats for b in s.regions.values())]
+        rest = [t for t in texts if _plain(t.text) in _DEALER or all(_covered(t.box, b) < 0.6 for b in used)]
+        self._bets(rest, seats, hero, mine)
+        places = [profile.hero_dealer, *(r.dealer for r in fixed)]
+        if not any(s.dealer for s in seats) and not all(places):
+            self._dealer(rest, seats, hero)
+        view.seats = seats
+
+    def _known_hero(self) -> None:
+        """Lo propio que tenga sitio fijo en el perfil manda sobre lo que se haya encontrado."""
+        view, profile = self.view, self.profile
+        if profile.hero_stack:
+            view.regions["hero_stack"] = [self._area(profile.hero_stack)]
+            view.hero_stack = (_first_amount(self._inside(profile.hero_stack)) or (None,))[0]
+        if profile.hero_bet:
+            view.regions["hero_bet"] = [self._area(profile.hero_bet)]
+            view.hero_bet = (_first_amount(self._inside(profile.hero_bet)) or (0.0,))[0]
+        if profile.hero_dealer:
+            view.regions["hero_dealer"] = [self._area(profile.hero_dealer)]
+            view.hero_dealer = self._marked(profile.hero_dealer)
+
+    def _beside_board(self, back: SeenCard) -> bool:
+        """Una carta boca abajo en la fila de las comunes no es de nadie."""
+        return any(
+            abs(_center(back.box)[1] - _center(c.box)[1]) < 0.25 * c.box.h and _gap(back.box, c.box)[0] < c.box.h
+            for c in self.board
+        )
+
+    @staticmethod
+    def _alike(plate: _Plate, mine: _Plate | None) -> bool:
+        """Las placas de una mesa se parecen entre sí: así no se cuela una línea del chat."""
+        return mine is None or 0.55 < plate.stack.box.h / mine.stack.box.h < 1.8
+
+    @staticmethod
+    def _nearest(box: Box, areas: list[list[Box]], hero: list[Box], limit: float) -> int | None:
+        """Índice del sitio más cercano, -1 si es el propio y `None` si no hay ninguno claro."""
+        far = [(min(_distance(box, b) for b in area), i) for i, area in enumerate(areas)]
+        if hero:
+            far.append((min(_distance(box, b) for b in hero), -1))
+        far.sort()
+        if not far or far[0][0] > limit:
+            return None
+        if len(far) > 1 and far[1][0] < 1.25 * far[0][0] + 2:
+            return None
+        return far[0][1]
+
+    @staticmethod
+    def _areas(seats: list[Seat]) -> list[list[Box]]:
+        """Lo que ocupa cada rival: su placa y sus cartas."""
+        return [[s.box, *(b for k, b in s.regions.items() if k == "cards")] for s in seats]
+
+    def _said_out(self, texts: list[SeenText], places: dict[int, Box], hero: list[Box]) -> set[int]:
+        """Rivales con un «Fold» al lado: ya no juegan esta mano."""
+        out = set()
+        for t in texts:
+            if _OUT.match(_plain(t.text)):
+                k = self._nearest(t.box, [[b] for b in places.values()], hero, 2.5 * t.box.h)
+                if k is not None and k >= 0:
+                    out.add(list(places)[k])
+        return out
+
+    def _bets(self, texts: list[SeenText], seats: list[Seat], hero: list[Box], mine: _Plate | None) -> None:
+        """Cantidades sueltas delante de cada jugador."""
+        areas = self._areas(seats)
+        for t in texts:
+            value = pure_amount(t.text)
+            if value is None or value <= 0 or (mine and not 0.5 < t.box.h / mine.stack.box.h < 2):
+                continue
+            i = self._nearest(t.box, areas, hero, 0.14 * self.size[0])
+            # Lo apostado se pone hacia el centro; lo que queda más afuera es otra cosa (la casilla de apostar).
+            if i is None or not self._inwards(t.box, areas[i] if i >= 0 else hero):
+                continue
+            if i < 0 and not self.view.hero_bet:
+                self.view.hero_bet = value
+                self.view.regions["hero_bet"] = [t.box]
+            elif i >= 0 and "bet" not in seats[i].regions:
+                seats[i].bet = value
+                seats[i].regions["bet"] = t.box
+
+    def _inwards(self, box: Box, area: list[Box]) -> bool:
+        """¿Está más cerca del centro de la mesa que el jugador al que pertenece?"""
+
+        def far(b: Box) -> float:
+            return math.dist(_center(b), self.middle)
+
+        return far(box) < min(far(b) for b in area) + 0.25 * box.h
+
+    def _dealer(self, texts: list[SeenText], seats: list[Seat], hero: list[Box]) -> None:
+        """Botón de repartidor. Redondeles hay muchos: el bueno suele llevar una D o la palabra entera."""
+        discs, areas = self._everywhere[1], self._areas(seats)
+        marks = [SeenCard("D", t.box, 0.9 * t.score) for t in texts if _plain(t.text) in _DEALER]
+        inside = [_grow(d.box, -0.16 * d.box.w, -0.16 * d.box.h) for d in discs]
+        said = self.reader.texts.recognize(self.img, [(b.x, b.y, b.x + b.w, b.y + b.h) for b in inside])
+        for d, (text, _) in zip(discs, said):
+            marks.append(SeenCard("D", d.box, 0.95 if _plain(text) in _DEALER else 0.6 * d.score))
+        for d in sorted(marks, key=lambda d: -d.score):
+            if d.score < 0.5:
+                return
+            i = self._nearest(d.box, areas, hero, 0.12 * self.size[0])
+            if i is None:
+                continue
+            if i < 0:
+                self.view.hero_dealer = True
+                self.view.regions["hero_dealer"] = [d.box]
+            else:
+                seats[i].dealer = True
+                seats[i].regions["dealer"] = d.box
+            return
+
+    def _dealer_from_blind(self, texts: list[SeenText], hero: list[Box]) -> None:
+        """Sin botón a la vista, reparte el que va justo antes de la ciega pequeña."""
+        view = self.view
+        if view.hero_dealer or any(s.dealer for s in view.seats) or len(view.seats) < 2:
+            return
+        for t in texts:
+            if _SMALL_BLIND.match(_plain(t.text)):
+                i = self._nearest(t.box, [[s.box, *s.regions.values()] for s in view.seats], hero, 0.12 * self.size[0])
+                if i == 0:
+                    view.hero_dealer = True
+                elif i is not None:
+                    view.seats[i - 1 if i > 0 else -1].dealer = True
+                return
+
+    def _clockwise(self, seats: list[Seat], hero: Box | None) -> list[Seat]:
+        """Ordena los rivales como corre el turno: del de la izquierda del héroe en adelante."""
+        boxes = [s.box for s in seats] + ([hero] if hero else [])
+        cx, cy = _center(_union(boxes)) if len(boxes) > 2 else self.middle
+
+        def angle(b: Box) -> float:
+            x, y = _center(b)
+            return math.atan2(y - cy, x - cx)
+
+        start = angle(hero) if hero else math.pi / 2
+        return sorted(seats, key=lambda s: (angle(s.box) - start) % (2 * math.pi))
+
+    # --- cuentas finales
+
+    def _to_call(self) -> float | None:
+        view, buttons = self.view, self.view.buttons
+        if not view.my_turn:
+            return None
+        if "check" in buttons and "call" not in buttons:
+            return 0.0
+        if "call" in buttons and buttons["call"].amount is not None:
+            return buttons["call"].amount
+        most = max((s.bet for s in view.seats), default=0.0)
+        if most > 0:
+            return max(0.0, most - view.hero_bet)
+        if "check" in buttons:
+            return 0.0
+        if "allin" in buttons and "call" not in buttons:
+            return buttons["allin"].amount or view.hero_stack
+        return None
+
+    def _judge(self, buttons: _Buttons) -> None:
+        """Pone la confianza y cuenta, en español, lo que no se ha visto bien."""
+        view, seen = self.view, [*self.hole, *self.board]
+        scores = [c.score for c in seen]
+        say = view.problems.append
+        if len(self.hole) < 2:
+            scores.append(0.2 if self.hole else 0.0)
+            say("Solo veo una de tus cartas." if self.hole else "No veo tus dos cartas.")
+        for c in seen:
+            if c.score < 0.8:
+                say(f"No estoy seguro de la carta {_pretty(c.code)} ({c.score:.0%}).")
+        codes = view.hole + view.board
+        if len(set(codes)) < len(codes):
+            scores.append(0.1)
+            say("Veo dos veces la misma carta: alguna está mal leída.")
+        if self.torn or len(self.board) not in (0, 3, 4, 5):
+            scores.append(0.2)
+            say("Las cartas comunes están a medio salir o falta alguna por leer.")
+        if view.my_turn:
+            scores.append(buttons.score)
+            if buttons.score < 0.8:
+                say("No leo bien los botones.")
+            if view.to_call is None:
+                scores.append(0.3)
+                say("No sé cuánto cuesta igualar.")
+        elif buttons.waiting:
+            say("Hay botones, pero todavía no es tu turno.")
+        if view.pot is None:
+            say("No encuentro el bote.")
+        if view.hero_stack is None:
+            say("No veo cuántas fichas tienes.")
+        if not view.seats:
+            say("No distingo a los rivales.")
+        elif missing := sum(s.stack is None for s in view.seats):
+            say(f"No veo las fichas de {missing} de tus rivales.")
+        if view.seats and not view.hero_dealer and not any(s.dealer for s in view.seats):
+            say("No veo quién reparte.")
+        view.confidence = round(float(min(scores, default=0.0)), 3)
+
+
+def look(img: np.ndarray, box: Box) -> list[int]:
+    """Color de la letra y del fondo de un rótulo (r, g, b, r, g, b)."""
+    # Solo la franja central: en los bordes de la caja puede asomar lo que hay detrás del botón.
+    dx, dy = min(round(0.3 * box.h), box.w // 4), round(0.22 * box.h)
+    x0, y0 = max(0, box.x + dx), max(0, box.y + dy)
+    p = img[y0 : box.y + box.h - dy, x0 : box.x + box.w - dx].reshape(-1, 3).astype(np.float32)
+    if not len(p):
+        return [0] * 6
+    back = np.median(p, 0)
+    far = np.abs(p - back).sum(1)
+    ink = p[far >= np.quantile(far, 0.94)].mean(0)
+    return [round(float(v)) for v in (*ink, *back)]
+
+
+_SUIT_SIGNS = {"s": "♠", "h": "♥", "d": "♦", "c": "♣"}
+
+
+def _pretty(code: str) -> str:
+    return code[0].replace("T", "10") + _SUIT_SIGNS.get(code[1], code[1])
+
+
+@lru_cache(maxsize=1)
+def _default() -> TableReader:
+    return TableReader()
+
+
+def interpret(img: np.ndarray, profile: Profile | None = None) -> TableView:
+    """Lee una mesa entera. Para muchas capturas seguidas conviene guardar un `TableReader`."""
+    return _default().interpret(img, profile)

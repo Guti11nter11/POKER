@@ -1,0 +1,81 @@
+# Estado del proyecto
+
+## Qué quiere el usuario
+
+- Un agente que juegue por él al Texas Hold'em en la app que usa con sus amigos, en el ordenador «sí o sí».
+  No sabe cómo se llama la app. No quiere una página para jugar con sus amigos.
+- Dos modos: **Manual** (Farol recomienda y clica él; es el que más usará y el de partida) y
+  **Automático** (clica Farol).
+- Una página nuestra donde se vea la simulación y el análisis en directo, con un botón
+  **«Ya estoy sentado»** y otro para manual o automático.
+- **Nuevo: una barra para elegir su manera de jugar.** De serie, «Estándar», que tiene que ser la perfecta.
+  Según cómo se sienta ese día, más riesgo o más seguridad, y las opciones extra que convengan.
+- Extra: juegos contra la máquina para cuando se aburra.
+- Leer todos los libros e investigaciones legales que se pueda para mejorar el cerebro.
+- Está fuera de casa. Al volver mandará 2 o 3 capturas de la app (su turno con los botones, y con cartas en
+  el centro). No hace falta esperarlas.
+
+## Hecho
+
+- Motor completo, plan entrenado (150 vueltas) e instalado. 35 + 13 pruebas pasan.
+- Fuerza medida a 100 ciegas: plan solo +80 ± 8 bb/100; Farol completo contra una mesa de aficionados
+  simulados +281 ± 43 bb/100 en 12.000 manos. Son bots nuestros, no personas.
+- Operación `think` del motor: con `more` suma simulaciones a la misma situación; también analiza cuando no
+  es el turno del héroe.
+- Piloto: simula sin parar y manda `analysis` y `busy` a la página, también entre turnos.
+- Página rehecha en cuatro secciones: `#directo`, `#jugar` (mesa libre, duelo, torneo), `#mano`, `#marcador`.
+- Redes que leen cartas entrenadas, calibradas y exportadas (`cartas.onnx`, `cartas_buscar.onnx`).
+
+## A medias o sin comprobar
+
+- **La página nueva no se ha abierto todavía en el navegador**: puede tener fallos. Archivos cambiados:
+  `analysis.js`, `live.js`, `practice.js`, `advisor.js`, `mode.js`, `app.js`, `index.html`, `farol.css`.
+- `test_pilot.py::test_plays_hands_by_itself` falla en los dos casos por una mano sin contar: en las dos
+  vueltas finales el piloto ya juega la mano siguiente. Parece cosa de la prueba; hay que confirmarlo.
+- La visión la escribió un ayudante que se cortó. Falta leerla con calma, pasar `test_vision_*.py` con los
+  modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
+- `follower.acted` cambia la mano que ya se ha mandado a la página: conviene enviar una copia.
+- `__main__.py` abre `#piloto`; ahora la sección es `#directo`.
+- Nada se ha probado en un Windows, un Mac o un Android de verdad.
+
+## Pendiente, en orden
+
+### POKER 2
+
+1. **El todo dentro está mal valorado (grave en automático).** Si la app solo ofrece subida mínima y todo
+   dentro, con 100 ciegas Farol va con todo con AQ o TT y cree ganar +22 a +26 bb. Se reproduce con
+   `think(hand, raises=[40, 2000])`. Con tamaños libres no pasa. Causa probable: `ctx::options` no ofrece
+   ese todo dentro al entrenar (más de 28 ciegas al abrir, 45 ante subida), así que en `model::respond` los
+   rivales contestan como a una subida normal y pagan de más. Arreglo: ante apuestas mucho mayores que las
+   entrenadas, que paguen según el precio y su mano (orientativo: 5 % de las manos con 100 ciegas, 15-20 %
+   con 20, 30-35 % con 10, algo más los aficionados), o entrenar esas situaciones. Mirar también las
+   apuestas enormes después del flop. Añadir pruebas.
+2. **Página en el navegador**: abrir las cuatro secciones a 360, 820 y 1280 px, y corregir.
+3. **Barra «Mi manera de jugar»**, visible en directo, en jugar y a mano, y cambiable a media mano:
+   - Riesgo en cinco posiciones: muy seguro, seguro, **estándar**, atrevido, muy atrevido. En el motor,
+     valor = ganancia media − a · varianza / 2, con a = 0 en estándar; hay que guardar la suma de cuadrados
+     de cada opción en `Tally`. Con un tope a lo que puede costar frente a la mejor jugada, para que
+     «atrevido» no sea «tonto».
+   - Ajustes finos: faroles (menos, los justos, más), manos que juega (pocas, las justas, muchas) y cómo son
+     sus amigos (normales, lo pagan todo, serios, locos), que cambia el perfil inicial de los rivales.
+   - Enseñar siempre lo estándar al lado y cuánto se renuncia: «Tranquilo: cedes 0,3 ciegas de media».
+   - En estándar el resultado debe ser idéntico al actual. Medir cada posición: ganancia y altibajos.
+4. **`farol/windows.py`**: lista de ventanas (Windows con ctypes, macOS con Quartz, Linux con python-xlib).
+   Fuentes `auto` y `ventana` en `service.py`, que hoy solo admite `pantalla` y `android` aunque la página ya
+   ofrece las cuatro. En `auto`, probar el lector en cada ventana y quedarse con la que tenga mesa; si no
+   aparece en 6 segundos, mandar `windows` en el estado del piloto para que elija el usuario. No clicar si
+   otra ventana tapa el punto.
+
+### POKER 3
+
+5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
+   (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).
+6. Entrega: `INICIAR.bat`, `iniciar.command` e `iniciar.sh` que instalen solos (con `uv`), pruebas en
+   GitHub Actions con Windows y macOS, README en español con nota de juego limpio, página publicada como
+   artefacto privado y ZIP para el usuario. La rama `main` está vacía: el enlace de descarga es el de esta rama.
+
+### POKER 4
+
+7. Partida completa en PokerTH (`agente/entrenamiento/pokerth.sh`).
+8. Lecturas: aplicar lo aprendido al motor y resumirlo en `docs/lecturas.md`, citando fuentes.
+9. Medir la fuerza (seis jugadores, mano a mano, pilas cortas y largas) y revisión final de código y seguridad.

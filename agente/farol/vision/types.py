@@ -58,6 +58,8 @@ class Seat:
     #: Tiene cartas. `None` si no se puede saber.
     in_hand: bool | None = None
     dealer: bool = False
+    #: Dónde se ha leído cada dato (name, stack, bet, cards, dealer).
+    regions: dict[str, Box] = field(default_factory=dict)
 
 
 @dataclass
@@ -82,3 +84,5 @@ class TableView:
     problems: list[str] = field(default_factory=list)
     cards: list[SeenCard] = field(default_factory=list)
     texts: list[SeenText] = field(default_factory=list)
+    #: Dónde se ha leído lo de la mesa: hole, board, pot, hero_stack, hero_bet, hero_dealer, buttons.
+    regions: dict[str, list[Box]] = field(default_factory=dict)

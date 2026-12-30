@@ -332,6 +332,9 @@ struct RiverTab {
     rank: [u16; N_COMBOS],
 }
 
+/// Rivers distintos con los que se prueba cada turn cuando se decide antes del flop.
+const RIVERS: usize = 4;
+
 /// Finales posibles del tablero, con las tablas de fuerza ya calculadas.
 #[derive(Default)]
 struct Runouts {
@@ -392,27 +395,37 @@ impl Runouts {
         out
     }
 
-    /// Añade un tablero completo al azar, o sustituye al que ocupa el lugar `at`.
+    /// Añade un flop y un turn al azar con varios rivers, o sustituye a los que ocupan el lugar `at`.
+    /// Lo caro es analizar el turn: con varios rivers cada uno se aprovecha mejor.
     fn put_random(&mut self, plan: &Plan, at: usize, rng: &mut Rng) {
         let ev = Eval::get();
         let mut mask = 0;
-        let mut b = [0u8; 5];
+        let mut b = [0u8; 4];
         rng.deal(&mut mask, &mut b);
         let (mut f, mut t) = ([DEAD; N_COMBOS], [DEAD; N_COMBOS]);
         plan.buckets.flop_buckets([b[0], b[1], b[2]], &mut f);
-        plan.buckets.turn_buckets(ev, [b[0], b[1], b[2], b[3]], &mut t);
-        let r = river_tab(ev, b, &mut [0; N_COMBOS]);
-        if at < self.ends.len() {
+        plan.buckets.turn_buckets(ev, b, &mut t);
+        let mut rivers = [0u8; RIVERS];
+        rng.deal(&mut mask.clone(), &mut rivers);
+        if at < self.flops.len() {
             self.flops[at] = f;
             self.turns[at] = t;
-            self.rivers[at] = r;
-            self.ends[at].3 = mask;
         } else {
-            let i = self.ends.len() as u16;
             self.flops.push(f);
             self.turns.push(t);
-            self.rivers.push(r);
-            self.ends.push((i, i, i, mask));
+        }
+        let at = at.min(self.flops.len() - 1);
+        for (i, r) in rivers.into_iter().enumerate() {
+            let tab = river_tab(ev, [b[0], b[1], b[2], b[3], r], &mut [0; N_COMBOS]);
+            let k = at * RIVERS + i;
+            let end = (at as u16, at as u16, k as u16, mask | 1 << r);
+            if k < self.ends.len() {
+                self.rivers[k] = tab;
+                self.ends[k] = end;
+            } else {
+                self.rivers.push(tab);
+                self.ends.push(end);
+            }
         }
     }
 
@@ -433,11 +446,11 @@ impl Runouts {
                 }
                 let rc = &mut e.as_mut().unwrap().2;
                 let pool = Rc::get_mut(rc).expect("la reserva solo se usa durante una decisión");
-                while pool.ends.len() < boards {
+                while pool.flops.len() < boards {
                     pool.put_random(plan, usize::MAX, rng);
                 }
                 for _ in 0..(boards / 12).max(1) {
-                    let at = rng.below(pool.ends.len() as u32) as usize;
+                    let at = rng.below(pool.flops.len() as u32) as usize;
                     pool.put_random(plan, at, rng);
                 }
                 rc.clone()
@@ -458,18 +471,20 @@ impl Runouts {
 pub struct Settings {
     /// Simulaciones por opción, como máximo.
     pub samples: u32,
-    /// Tableros distintos entre los que se sortea cuando se decide antes del flop.
+    /// Flops con su turn entre los que se sortea cuando se decide antes del flop.
     pub boards: usize,
     /// Peso del plan entrenado al desempatar, en botes por unidad logarítmica.
     pub book_weight: f32,
     /// Ficha más pequeña con la que se apuesta.
     pub step: i32,
     pub seed: u64,
+    /// Seguir simulando también las opciones ya descartadas, para dar cifras finas de todas.
+    pub thorough: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1 }
+        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1, thorough: false }
     }
 }
 
@@ -493,6 +508,51 @@ pub struct Decision {
     pub equity: f32,
     pub to_call: i32,
     pub pot: i32,
+}
+
+/// Una de las manos simuladas, para poder enseñarla.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Example {
+    /// Cartas que se han dado a cada rival.
+    pub cards: Vec<(u8, [Card; 2])>,
+    /// Cartas comunes que faltaban por salir.
+    pub board: Vec<Card>,
+    /// Entre cuántos se reparte el bote si gana el héroe; 0 si pierde.
+    pub shared_by: u8,
+}
+
+/// Recuento de las simulaciones de una misma situación. Se puede retomar para seguir pensando.
+#[derive(Clone, Default)]
+pub struct Tally {
+    alive: Vec<bool>,
+    sum: Vec<f64>,
+    count: Vec<u32>,
+    /// Medias por tanda, para estimar el error de las diferencias entre opciones.
+    batches: Vec<Vec<f32>>,
+    wins: f64,
+    /// Manos simuladas hasta ahora.
+    pub deals: u32,
+    pub example: Option<Example>,
+}
+
+impl Tally {
+    pub fn equity(&self) -> f32 {
+        (self.wins / self.deals.max(1) as f64) as f32
+    }
+
+    /// Ya solo queda una opción: seguir simulando no cambiaría la jugada.
+    pub fn settled(&self) -> bool {
+        self.alive.iter().filter(|&&a| a).count() == 1
+    }
+}
+
+/// Un reparto simulado: grupo de cada jugador en cada ronda, fuerza final y cartas.
+struct Deal {
+    rows: [[u8; MAXP]; 4],
+    rank: [u16; MAXP],
+    combo: [u16; MAXP],
+    /// Cartas comunes añadidas.
+    added: u64,
 }
 
 struct Playout<'a> {
@@ -583,126 +643,138 @@ fn candidates(s: &State, o: &Options, only: Option<&[i32]>, step: i32) -> Vec<(A
 
 impl<'a> Tracker<'a> {
     /// Decide por el héroe, que debe tener el turno y sus cartas conocidas. `raises` limita las
-    /// subidas posibles a esas cantidades.
-    pub fn decide(&self, cfg: &Settings, raises: Option<&[i32]>) -> Result<Decision, String> {
+    /// subidas posibles a esas cantidades. Lo simulado se suma a lo que ya hubiera en `tally`.
+    pub fn decide(&self, cfg: &Settings, raises: Option<&[i32]>, tally: &mut Tally) -> Result<Decision, String> {
         let s = &self.state;
         if s.over || s.to_act != self.hero {
             return Err("no es el turno del héroe".into());
         }
-        let hole = self.hole.ok_or("faltan las cartas del héroe")?;
-        let mut rng = Rng::new(cfg.seed);
         let o = options(s, 1.0);
         let book = self.book(&o).unwrap_or([0.0; N_ACT]);
         let cands = candidates(s, &o, raises, cfg.step.max(1));
-        let hero = self.hero as usize;
-        let hole_mask = 1u64 << hole[0] | 1 << hole[1];
-        let hole_idx = crate::cards::combo_index(hole[0], hole[1]);
-        let runouts = Runouts::cached(self.plan, self.current_board(), cfg.boards.max(1), &mut rng);
-        let opps: Vec<(usize, Alias)> = (0..s.n)
-            .filter(|&p| p != self.hero && s.is_in(p))
-            .map(|p| Alias::new(&self.ranges[p as usize]).map(|a| (p as usize, a)).ok_or("rango vacío"))
-            .collect::<Result<_, _>>()?;
-        let play = Playout { plan: self.plan, hero: self.hero, factors: &self.factors };
-
-        let n = cands.len();
-        const BATCH: u32 = 250;
-        let mut alive = vec![true; n];
-        let mut sum = vec![0f64; n];
-        let mut count = vec![0u32; n];
-        // Medias por tanda, para estimar el error de las diferencias entre opciones.
-        let mut batches: Vec<Vec<f32>> = vec![Vec::new(); n];
-        let (mut eq, mut eq_n) = (0f64, 0u32);
-        let mut done = 0;
-        let st = s.street as usize;
-        while done < cfg.samples {
-            let mut part = vec![0f64; n];
-            let mut got = 0;
-            for _ in 0..BATCH {
-                let Some((rows, rank)) = self.deal(&runouts, &opps, hole_idx, hole_mask, st, &mut rng) else { continue };
-                got += 1;
-                let best = opps.iter().map(|&(p, _)| rank[p]).max().unwrap_or(0);
-                if rank[hero] >= best {
-                    let ties = opps.iter().filter(|&&(p, _)| rank[p] == rank[hero]).count();
-                    eq += 1.0 / (1 + ties) as f64;
-                }
-                eq_n += 1;
-                // Mismas cartas y mismo azar para todas las opciones: así se comparan con mucho menos ruido.
-                let seed = rng.next_u64();
-                for (i, &(act, _)) in cands.iter().enumerate() {
-                    if !alive[i] || act == Act::Fold {
-                        continue;
-                    }
-                    let mut t = s.clone();
-                    t.apply(act);
-                    part[i] += play.run(t, &rows, &rank, s.paid[hero], &mut Rng::new(seed)) as f64;
-                }
-            }
-            done += BATCH;
-            if got == 0 {
-                return Err("los rangos no dejan ningún reparto posible".into());
-            }
-            for i in 0..n {
-                if alive[i] {
-                    sum[i] += part[i];
-                    count[i] += got;
-                    batches[i].push((part[i] / got as f64) as f32);
-                }
-            }
-            if batches[0].len() >= 8 && batches[0].len() % 4 == 0 {
-                drop_losers(&mut alive, &sum, &count, &batches);
-                if alive.iter().filter(|&&a| a).count() == 1 {
-                    break;
-                }
-            }
-        }
+        self.simulate(cfg, &cands, tally)?;
         let pot = s.pot();
         let choices: Vec<Choice> = cands
             .iter()
             .enumerate()
             .map(|(i, &(act, a))| Choice {
                 act,
-                ev: (sum[i] / count[i].max(1) as f64) as f32,
-                se: std_err(&batches[i], None),
+                ev: (tally.sum[i] / tally.count[i].max(1) as f64) as f32,
+                se: std_err(&tally.batches[i], None),
                 book: book[a],
-                samples: count[i],
+                samples: tally.count[i],
             })
             .collect();
         let score = |i: usize| choices[i].ev + cfg.book_weight * pot as f32 * (choices[i].book + 0.02).ln();
-        let best = (0..n).filter(|&i| alive[i]).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
-        Ok(Decision { best, choices, equity: (eq / eq_n.max(1) as f64) as f32, to_call: o.to_call, pot })
+        let alive = |&i: &usize| tally.alive[i];
+        let best = (0..cands.len()).filter(alive).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
+        Ok(Decision { best, choices, equity: tally.equity(), to_call: o.to_call, pot })
+    }
+
+    /// Calcula cuántas veces gana el héroe contra los rangos actuales, aunque no sea su turno.
+    pub fn watch(&self, cfg: &Settings, tally: &mut Tally) -> Result<f32, String> {
+        if self.state.over || !self.state.is_in(self.hero) {
+            return Err("el héroe ya no está en la mano".into());
+        }
+        self.simulate(cfg, &[], tally)?;
+        Ok(tally.equity())
+    }
+
+    /// Juega `cfg.samples` manos más con cada opción que siga teniendo posibilidades.
+    fn simulate(&self, cfg: &Settings, cands: &[(Act, usize)], tally: &mut Tally) -> Result<(), String> {
+        const BATCH: u32 = 250;
+        let s = &self.state;
+        let n = cands.len();
+        let hole = self.hole.ok_or("faltan las cartas del héroe")?;
+        let mut rng = Rng::new(cfg.seed);
+        let hero = self.hero as usize;
+        let runouts = Runouts::cached(self.plan, self.current_board(), cfg.boards.max(1), &mut rng);
+        let opps: Vec<(usize, Alias)> = (0..s.n)
+            .filter(|&p| p != self.hero && s.is_in(p))
+            .map(|p| Alias::new(&self.ranges[p as usize]).map(|a| (p as usize, a)).ok_or("rango vacío"))
+            .collect::<Result<_, _>>()?;
+        let play = Playout { plan: self.plan, hero: self.hero, factors: &self.factors };
+        if tally.sum.len() != n || tally.deals == 0 {
+            *tally = Tally { alive: vec![true; n], sum: vec![0.0; n], count: vec![0; n], batches: vec![vec![]; n], ..Default::default() };
+        }
+        let mut done = 0;
+        while done < cfg.samples && (cfg.thorough || !tally.settled()) {
+            let mut part = vec![0f64; n];
+            let mut got = 0;
+            for _ in 0..BATCH {
+                let Some(d) = self.deal(&runouts, &opps, hole, &mut rng) else { continue };
+                got += 1;
+                let best = opps.iter().map(|&(p, _)| d.rank[p]).max().unwrap_or(0);
+                let shared_by = match d.rank[hero] >= best {
+                    true => 1 + opps.iter().filter(|&&(p, _)| d.rank[p] == d.rank[hero]).count() as u8,
+                    false => 0,
+                };
+                if shared_by > 0 {
+                    tally.wins += 1.0 / shared_by as f64;
+                }
+                if got == 1 {
+                    tally.example = Some(Example {
+                        cards: opps.iter().map(|&(p, _)| (p as u8, combo_cards(d.combo[p] as usize))).collect(),
+                        board: (0..52).filter(|&c| d.added >> c & 1 == 1).collect(),
+                        shared_by,
+                    });
+                }
+                // Mismas cartas y mismo azar para todas las opciones: así se comparan con mucho menos ruido.
+                let seed = rng.next_u64();
+                for (i, &(act, _)) in cands.iter().enumerate() {
+                    if act == Act::Fold || !(cfg.thorough || tally.alive[i]) {
+                        continue;
+                    }
+                    let mut t = s.clone();
+                    t.apply(act);
+                    part[i] += play.run(t, &d.rows, &d.rank, s.paid[hero], &mut Rng::new(seed)) as f64;
+                }
+            }
+            done += BATCH;
+            if got == 0 {
+                return Err("los rangos no dejan ningún reparto posible".into());
+            }
+            tally.deals += got;
+            for i in 0..n {
+                if cfg.thorough || tally.alive[i] {
+                    tally.sum[i] += part[i];
+                    tally.count[i] += got;
+                    tally.batches[i].push((part[i] / got as f64) as f32);
+                }
+            }
+            let rounds = tally.deals / BATCH;
+            if n > 0 && rounds >= 8 && rounds % 4 == 0 {
+                drop_losers(tally, cfg.thorough);
+            }
+        }
+        Ok(())
     }
 
     /// Cartas para todos los rivales y un final de tablero, sin repetir ninguna.
     #[inline]
-    #[allow(clippy::type_complexity)]
-    fn deal(
-        &self,
-        ro: &Runouts,
-        opps: &[(usize, Alias)],
-        hole_idx: usize,
-        hole_mask: u64,
-        st: usize,
-        rng: &mut Rng,
-    ) -> Option<([[u8; MAXP]; 4], [u16; MAXP])> {
-        let mut rows = [[0u8; MAXP]; 4];
-        let mut rank = [0u16; MAXP];
+    fn deal(&self, ro: &Runouts, opps: &[(usize, Alias)], hole: [Card; 2], rng: &mut Rng) -> Option<Deal> {
+        let st = self.state.street as usize;
+        let mine = crate::cards::combo_index(hole[0], hole[1]);
+        let mut d = Deal { rows: [[0; MAXP]; 4], rank: [0; MAXP], combo: [0; MAXP], added: 0 };
         'retry: for _ in 0..60 {
-            let (fi, ti, ri, cards) = ro.ends[rng.below(ro.ends.len() as u32) as usize];
-            if cards & hole_mask != 0 {
+            let (fi, ti, ri, added) = ro.ends[rng.below(ro.ends.len() as u32) as usize];
+            if added & COMBO_MASK[mine] != 0 {
                 continue;
             }
-            let mut used = hole_mask | cards;
+            d.added = added;
+            let mut used = COMBO_MASK[mine] | added;
             let river = &ro.rivers[ri as usize];
             let mut set = |p: usize, c: usize| {
-                rows[st][p] = self.rows[c];
+                d.combo[p] = c as u16;
+                d.rows[st][p] = self.rows[c];
                 if st < 1 {
-                    rows[1][p] = ro.flops[fi as usize][c];
+                    d.rows[1][p] = ro.flops[fi as usize][c];
                 }
                 if st < 2 {
-                    rows[2][p] = ro.turns[ti as usize][c];
+                    d.rows[2][p] = ro.turns[ti as usize][c];
                 }
-                rows[3][p] = river.rows[c];
-                rank[p] = river.rank[c];
+                d.rows[3][p] = river.rows[c];
+                d.rank[p] = river.rank[c];
             };
             for (p, alias) in opps {
                 let c = alias.sample(rng);
@@ -712,8 +784,8 @@ impl<'a> Tracker<'a> {
                 used |= COMBO_MASK[c];
                 set(*p, c);
             }
-            set(self.hero as usize, hole_idx);
-            return Some((rows, rank));
+            set(self.hero as usize, mine);
+            return Some(d);
         }
         None
     }
@@ -730,14 +802,14 @@ fn std_err(b: &[f32], minus: Option<&[f32]>) -> f32 {
     (var / n as f32).sqrt()
 }
 
-/// Deja de simular las opciones que ya son claramente peores que la mejor.
-fn drop_losers(alive: &mut [bool], sum: &[f64], count: &[u32], batches: &[Vec<f32>]) {
-    let mean = |i: usize| (sum[i] / count[i].max(1) as f64) as f32;
-    let best = (0..alive.len()).filter(|&i| alive[i]).max_by(|&a, &b| mean(a).total_cmp(&mean(b))).unwrap();
-    for i in 0..alive.len() {
-        if alive[i] && i != best && mean(best) - mean(i) > 3.5 * std_err(&batches[best], Some(&batches[i])) {
-            alive[i] = false;
-        }
+/// Descarta las opciones que ya son claramente peores que la mejor. Con `again` se vuelven a juzgar
+/// todas, también las descartadas: solo tiene sentido si se han seguido simulando.
+fn drop_losers(t: &mut Tally, again: bool) {
+    let mean = |i: usize| (t.sum[i] / t.count[i].max(1) as f64) as f32;
+    let judged: Vec<usize> = (0..t.alive.len()).filter(|&i| again || t.alive[i]).collect();
+    let best = judged.iter().copied().max_by(|&a, &b| mean(a).total_cmp(&mean(b))).unwrap();
+    for i in judged {
+        t.alive[i] = i == best || mean(best) - mean(i) <= 3.5 * std_err(&t.batches[best], Some(&t.batches[i]));
     }
 }
 

@@ -1,13 +1,14 @@
 //! Enfrenta a varios jugadores durante miles de manos y mide cuánto gana cada uno.
 //!
 //! Cada reparto se juega tantas veces como jugadores hay, rotando los asientos: todos reciben
-//! las mismas cartas en las mismas posiciones y la suerte se compensa casi por completo.
+//! las mismas cartas en las mismas posiciones y la suerte se compensa casi por completo. Si se llega
+//! al all-in con cartas por salir, cuenta la media de muchos finales y no el que habría tocado.
 
 use crate::bots::*;
 use farol_core::agent::{board_len, Hand, Settings};
 use farol_core::cards::Card;
 use farol_core::eval::Eval;
-use farol_core::game::MAXP;
+use farol_core::game::{State, MAXP};
 use farol_core::human::Human;
 use farol_core::plan::Plan;
 use farol_core::rng::Rng;
@@ -23,6 +24,8 @@ pub struct Match<'a> {
     pub cfg: Settings,
     pub threads: usize,
     pub seed: u64,
+    /// Comparar también lo que Farol esperaba ganar con lo que ganó.
+    pub forecast: bool,
 }
 
 pub fn make<'a>(name: &str, plan: &'a Plan, cfg: Settings, people: usize) -> Option<Box<dyn Player + 'a>> {
@@ -35,8 +38,35 @@ pub fn make<'a>(name: &str, plan: &'a Plan, cfg: Settings, people: usize) -> Opt
     })
 }
 
+/// Finales que se promedian cuando la mano se decide con cartas por salir.
+const RUNOUTS: usize = 200;
+
+/// Lo que cobra cada asiento, de media, si se enseñan cartas a partir de este tablero.
+fn showdown(s: &State, deck: &[Card], known: usize, rng: &mut Rng) -> Vec<f64> {
+    let n = s.n as usize;
+    let used = deck.iter().skip(5).chain(&deck[..known]).fold(0u64, |m, &c| m | 1 << c);
+    let runs = if known == 5 { 1 } else { RUNOUTS };
+    let mut won = vec![0.0; n];
+    for _ in 0..runs {
+        let mut board = [0; 5];
+        board[..known].copy_from_slice(&deck[..known]);
+        rng.deal(&mut used.clone(), &mut board[known..]);
+        let mut rank = [0u16; MAXP];
+        for p in (0..n).filter(|&p| s.is_in(p as u8)) {
+            let mut all = [0; 7];
+            all[..5].copy_from_slice(&board);
+            all[5..].copy_from_slice(&deck[5 + 2 * p..7 + 2 * p]);
+            rank[p] = Eval::get().eval(&all);
+        }
+        for (w, x) in won.iter_mut().zip(s.payouts(&rank)) {
+            *w += x as f64 / runs as f64;
+        }
+    }
+    won
+}
+
 /// Juega una mano y devuelve lo ganado en cada asiento.
-pub fn play(players: &mut [Box<dyn Player + '_>], who: &[usize], stacks: &[i32], button: u8, deck: &[Card], rng: &mut Rng) -> Vec<i32> {
+pub fn play(players: &mut [Box<dyn Player + '_>], who: &[usize], stacks: &[i32], button: u8, deck: &[Card], rng: &mut Rng) -> Vec<f64> {
     let n = who.len();
     let board = &deck[..5];
     let hole = |p: usize| [deck[5 + 2 * p], deck[6 + 2 * p]];
@@ -53,8 +83,10 @@ pub fn play(players: &mut [Box<dyn Player + '_>], who: &[usize], stacks: &[i32],
         actions: vec![],
     };
     let mut s = h.initial_state();
+    let mut known = 0;
     while !s.over {
-        h.board = board[..board_len(s.street)].to_vec();
+        known = board_len(s.street);
+        h.board = board[..known].to_vec();
         let p = s.to_act as usize;
         h.hero = p as u8;
         let a = players[who[p]].act(&View { hand: &h, state: &s, hole: hole(p), who }, rng);
@@ -62,29 +94,28 @@ pub fn play(players: &mut [Box<dyn Player + '_>], who: &[usize], stacks: &[i32],
         h.actions.push(a);
     }
     h.board = board.to_vec();
-    let mut rank = [0u16; MAXP];
     let mut shown = vec![None; n];
-    if s.showdown() {
+    let won = if s.showdown() {
         for p in (0..n).filter(|&p| s.is_in(p as u8)) {
-            let c = hole(p);
-            rank[p] = Eval::get().eval(&[board[0], board[1], board[2], board[3], board[4], c[0], c[1]]);
-            shown[p] = Some(c);
+            shown[p] = Some(hole(p));
         }
-    }
-    let won = s.payouts(&rank);
+        showdown(&s, deck, known, rng)
+    } else {
+        s.payouts(&[0; MAXP])[..n].iter().map(|&x| x as f64).collect()
+    };
     for p in 0..n {
         h.hero = p as u8;
         h.hole = Some(hole(p));
-        players[who[p]].end(&h, &shown, who);
+        players[who[p]].end(&h, &shown, who, &won, &s.paid[..n]);
     }
-    (0..n).map(|p| won[p] - s.paid[p]).collect()
+    (0..n).map(|p| won[p] - s.paid[p] as f64).collect()
 }
 
-/// Media y error estándar de cada jugador, en ciegas grandes cada 100 manos.
-pub fn run(m: &Match) -> Vec<(f64, f64)> {
+/// Media y error estándar de cada jugador, en ciegas grandes cada 100 manos, y los pronósticos de Farol.
+pub fn run(m: &Match) -> (Vec<(f64, f64)>, Forecast) {
     let n = m.names.len();
     let next = AtomicUsize::new(0);
-    let acc = Mutex::new(vec![(0f64, 0f64, 0usize); n]);
+    let acc = Mutex::new((vec![(0f64, 0f64, 0usize); n], Forecast::default()));
     std::thread::scope(|sc| {
         for _ in 0..m.threads {
             sc.spawn(|| {
@@ -100,7 +131,7 @@ pub fn run(m: &Match) -> Vec<(f64, f64)> {
                     let mut deck = vec![0u8; 5 + 2 * n];
                     rng.deal(&mut 0, &mut deck);
                     let stacks = vec![(m.depth * 100.0) as i32; n];
-                    let mut sum = vec![0i32; n];
+                    let mut sum = vec![0f64; n];
                     for r in 0..n {
                         let who: Vec<usize> = (0..n).map(|p| (p + r) % n).collect();
                         let res = play(&mut players, &who, &stacks, (d % n) as u8, &deck, &mut rng);
@@ -110,35 +141,48 @@ pub fn run(m: &Match) -> Vec<(f64, f64)> {
                     }
                     for (l, &x) in local.iter_mut().zip(&sum) {
                         // Ciegas grandes cada 100 manos en este reparto.
-                        let v = x as f64 / n as f64;
+                        let v = x / n as f64;
                         l.0 += v;
                         l.1 += v * v;
                         l.2 += 1;
                     }
                 }
                 let mut a = acc.lock().unwrap();
-                for (t, l) in a.iter_mut().zip(&local) {
+                for (t, l) in a.0.iter_mut().zip(&local) {
                     t.0 += l.0;
                     t.1 += l.1;
                     t.2 += l.2;
                 }
+                players.iter().filter_map(|p| p.forecast()).for_each(|f| a.1.merge(f));
             });
         }
     });
-    let a = acc.into_inner().unwrap();
-    a.iter()
+    let (a, forecast) = acc.into_inner().unwrap();
+    let results = a
+        .iter()
         .map(|&(s, q, k)| {
             let mean = s / k as f64;
             (mean, ((q / k as f64 - mean * mean) / (k as f64 - 1.0)).sqrt())
         })
-        .collect()
+        .collect();
+    (results, forecast)
 }
 
 pub fn report(m: &Match) {
     let t = std::time::Instant::now();
-    let r = run(m);
+    let (r, forecast) = run(m);
     println!("{} manos ({} repartos × {} asientos), {} ciegas por jugador, {:.0} s", m.deals * m.names.len(), m.deals, m.names.len(), m.depth, t.elapsed().as_secs_f64());
     for (name, (mean, se)) in m.names.iter().zip(&r) {
         println!("  {name:<20} {mean:>8.1} bb/100  ± {:.1}", 1.96 * se);
+    }
+    if m.forecast {
+        println!("  Lo que Farol esperaba de cada jugada y lo que ganó, en ciegas:");
+        for (street, row) in ["preflop", "flop", "turn", "river"].iter().zip(&forecast.0) {
+            for (kind, t) in MOVES.iter().zip(row).skip(1).filter(|x| x.1.n > 1.0) {
+                let gap = (t.real - t.expected) / t.n;
+                let se = ((t.squares / t.n - gap * gap) / t.n).sqrt();
+                println!("  {street:<8} {kind:<12} {:>7} veces  esperaba {:>7.2}  ganó {:>7.2}  diferencia {gap:>+6.2} ± {:.2}", t.n, t.expected / t.n, t.real / t.n, 1.96 * se);
+            }
+        }
     }
 }

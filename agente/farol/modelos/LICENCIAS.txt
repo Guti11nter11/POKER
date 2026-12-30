@@ -1,0 +1,12 @@
+Modelos de esta carpeta
+
+cartas_buscar.onnx, cartas.onnx
+    Encuentran y leen las cartas. Entrenados para Farol con escenas inventadas (ver
+    agente/entrenamiento). Misma licencia que Farol.
+
+texto_buscar.onnx, texto_leer.onnx
+    Leen los textos. Son PP-OCRv6_tiny_det y PP-OCRv6_tiny_rec, de PaddleOCR. El primero está tal
+    cual; al segundo se le han quitado las letras que no hacen falta (ver entrenamiento/ocr.py).
+    Copyright (c) PaddlePaddle Authors. Licencia Apache 2.0 (LICENCIA-APACHE-2.0.txt).
+    https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx
+    https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx

@@ -2,57 +2,57 @@
 
 import { Advisor } from './advisor.js';
 import { Brain } from './brain.js';
-import { Pilot } from './pilot.js';
-import { idle, Practice } from './practice.js';
+import { Live } from './live.js';
+import { Practice } from './practice.js';
 import { renderScores } from './scores.js';
 import { Table } from './table.js';
 import { $, el, money } from './util.js';
 
-const VIEWS = ['mesa', 'consejero', 'piloto', 'marcador'];
+const VIEWS = ['directo', 'jugar', 'mano', 'marcador'];
+/** En el ordenador se entra directamente a la partida de verdad; en la página publicada, a jugar. */
+const FIRST = Live.local ? 'directo' : 'jugar';
 const section = (name) => $(`[data-vista="${name}"]`);
 
 const loading = $('.carga');
 const brain = new Brain((bytes) => { loading.textContent = `Cargando la estrategia… ${money(Math.round(bytes / 1e5) / 10)} MB`; });
 
-const mesa = section('mesa');
-$('.pensar', mesa).replaceChildren(...idle());
-const practice = new Practice(mesa, brain, new Table($('.mesa', mesa)));
-const advisor = new Advisor(section('consejero'), brain, (root, handlers) => new Table(root, handlers));
+const practice = new Practice(section('jugar'), brain, new Table($('.mesa', section('jugar'))));
+const advisor = new Advisor(section('mano'), brain, (root, handlers) => new Table(root, handlers));
+const live = new Live(section('directo'), (root) => new Table(root));
 
-const pilot = new Pilot(section('piloto'), (root) => new Table(root));
+// --- Marcador: contra la máquina y, si se ha usado, la partida de verdad ------------------------------
 
-// --- Marcador: la práctica y, si se ha usado el piloto, las partidas de verdad -----------------------
-
-let board = 'practica';
+let board = 'maquina';
 
 function scores() {
   const root = section('marcador');
-  const real = Boolean(pilot.history.length || pilot.rivals.length);
+  const real = Boolean(live.history.length || live.rivals.length);
   const sheet = el('div', { class: 'hojas' });
   const tabs = real && el('div', { class: 'modos', role: 'group', 'aria-label': 'Qué resultados ver' },
-    [['practica', 'Práctica'], ['real', 'Partidas de verdad']].map(([key, text]) => el('button', {
+    [['maquina', 'Contra la máquina'], ['real', 'Partidas de verdad']].map(([key, text]) => el('button', {
       type: 'button', 'aria-pressed': String(board === key), onclick: () => { board = key; scores(); },
     }, text)));
   root.replaceChildren(...[tabs, sheet].filter(Boolean));
   renderScores(sheet, real && board === 'real' ? {
     title: 'Partidas de verdad',
-    empty: 'Aquí verás cómo va Farol en tu app.',
-    results: pilot.history,
-    rivals: pilot.rivals,
-    clearResults: () => pilot.forget('historial'),
-    forgetRivals: () => pilot.forget('rivales'),
+    empty: 'Aquí verás cómo te va en tu app.',
+    results: live.history,
+    rivals: live.rivals,
+    clearResults: () => live.forget('historial'),
+    forgetRivals: () => live.forget('rivales'),
   } : {
-    title: 'Mesa de práctica',
-    empty: 'Juega alguna mano en la mesa, o deja que juegue Farol, y aquí verás quién lo hace mejor.',
+    title: 'Mesa libre',
+    empty: 'Juega alguna mano, o deja que juegue Farol, y aquí verás quién lo hace mejor.',
     results: practice.results,
+    games: practice.finished,
     rivals: practice.rivals,
     clearResults: () => { practice.resetResults(); scores(); },
     forgetRivals: () => { practice.forgetRivals(); scores(); },
   });
 }
-pilot.onHistory = () => { if (current() === 'marcador') scores(); };
+live.onHistory = () => { if (current() === 'marcador') scores(); };
 
-const current = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'mesa');
+const current = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : FIRST);
 
 function show() {
   const name = current();
@@ -61,8 +61,8 @@ function show() {
     if (a.hash === `#${name}`) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  practice.setActive(name === 'mesa' && !document.hidden);
-  advisor.setActive(name === 'consejero');
+  practice.setActive(name === 'jugar' && !document.hidden);
+  advisor.setActive(name === 'mano');
   if (name === 'marcador') scores();
 }
 

@@ -1,8 +1,9 @@
 """El piloto automático: mira la mesa, decide y pulsa.
 
-Vive en su propio hilo. Cada vuelta captura la mesa, la lee y, si es el turno, espera a que la
-lectura se repita, pregunta al motor, avisa de lo que va a hacer, deja un margen para frenarlo y
-pulsa. Ante la duda no pulsa: equivocarse de botón es peor que perder el turno.
+Vive en su propio hilo. Cada vuelta captura la mesa, la lee y sigue simulando la mano, sea o no el
+turno, para que la página enseñe el análisis en directo. Cuando toca, espera a que la lectura se
+repita, piensa un rato y dice qué haría. En manual ahí se queda; en automático avisa, deja un margen
+para frenarlo y pulsa. Ante la duda no pulsa: equivocarse de botón es peor que perder el turno.
 """
 
 from __future__ import annotations
@@ -33,6 +34,13 @@ REACTION = 3.5
 #: Pulsaciones como mucho en un mismo turno: insistir más solo puede liarla.
 MAX_PRESSES = 4
 
+#: Lo que se piensa cada jugada, en segundos: en automático hay prisa, en manual se puede afinar más.
+THINK_PLAYING, THINK_ADVISING = 1.0, 2.0
+#: Lo que dura cada tanda de simulaciones; entre una y otra se vuelve a mirar la mesa.
+SLICE = 0.12
+#: Manos simuladas a partir de las cuales el resultado ya no cambia.
+ENOUGH = 400_000
+
 #: Diferencia que se da por buena al ajustar una subida: 38 en vez de 40 da igual.
 NEAR = 0.04
 
@@ -41,6 +49,18 @@ RAISES = ("bet", "raise", "allin")
 
 class Reader(Protocol):
     def interpret(self, img: np.ndarray) -> TableView: ...
+
+
+@dataclass
+class Thought:
+    """Lo que se lleva pensado de un turno."""
+
+    key: tuple
+    situation: Situation
+    raises: list[float] | None
+    since: float
+    result: dict | None = None
+    done: bool = False
 
 
 @dataclass
@@ -55,7 +75,8 @@ class Options:
     #: Dejar de jugar al perder tantas ciegas o tras tantas manos.
     stop_loss: float | None = None
     max_hands: int | None = None
-    samples: int = 20_000
+    #: Cuánto se piensa cada jugada, en segundos; sin poner, lo normal de cada modo.
+    think: float | None = None
     #: Dónde se escribe o se arrastra la cantidad, si la app lo permite. En proporción a la captura.
     amount_field: Region | None = None
     slider: Region | None = None
@@ -88,7 +109,7 @@ class Pilot:
         self._played_key: tuple | None = None
         self._turn_since: float | None = None
         self._presses = 0
-        self._decision: tuple[tuple, Situation, dict] | None = None
+        self._thought: Thought | None = None
         #: Número de la mano en curso, fichas con las que se empezó y ciega grande.
         self._stake: tuple[int, float, float] | None = None
         #: Con cuántas fichas se sentó: lo que se suele volver a comprar.
@@ -100,7 +121,9 @@ class Pilot:
             "hands": 0,
             "result": 0.0,
             "situation": None,
-            "decision": None,
+            #: Lo que sale de las simulaciones, y si todavía se está afinando.
+            "analysis": None,
+            "busy": False,
             "notes": [],
         }
 
@@ -145,8 +168,29 @@ class Pilot:
         if not view.cards and not view.hole and not view.board:
             message = "No veo ninguna carta en la zona elegida."
         notes = [_sentence(problem)] if problem else []
-        self._tell("esperando", message, notes=notes, situation=self._table(), decision=None)
-        return 0.35
+        table = self._table()
+        analysis = None if problem else self._ponder(table)
+        busy = bool(analysis) and not self._settled(analysis)
+        self._tell("esperando", message, notes=notes, situation=table, analysis=analysis, busy=busy)
+        return 0.1 if busy else 0.35
+
+    def _ponder(self, table: dict | None) -> dict | None:
+        """Mientras juegan los demás: cómo va la mano y qué pueden llevar."""
+        if table is None or table["view"]["over"] or table["view"]["players"][0]["folded"]:
+            return None
+        return self._simulate(table["hand"])
+
+    def _simulate(self, hand: dict, raises: list[float] | None = None) -> dict:
+        """Una tanda de simulaciones, que se suma a las anteriores si la situación es la misma."""
+        end = time.monotonic() + SLICE
+        while True:
+            result = self.brain.think(hand, samples=4_000, more=True, ranges=True, raises=raises)
+            if self._settled(result) or time.monotonic() > end:
+                return result
+
+    @staticmethod
+    def _settled(result: dict) -> bool:
+        return result["samples"] >= ENOUGH or result["settled"]
 
     def _look(self) -> TableView:
         """Captura y lee la mesa. Si la imagen es idéntica a la anterior no se vuelve a leer."""
@@ -170,7 +214,7 @@ class Pilot:
         if key != self._last_key:
             self._last_key = key
             return 0.2
-        if self._decision is None or self._decision[0] != key:
+        if self._thought is None or self._thought.key != key:
             try:
                 situation = self.follower.update(view)
             except (Unsure, BrainError) as e:
@@ -180,17 +224,24 @@ class Pilot:
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
                 return self._unsure(view, "Lo que veo en la mesa no cuadra.")
-            self._tell("pensando", "Pensando…", situation=self._table(), decision=None, notes=situation.notes)
-            decision = self.brain.decide(
-                situation.hand, self.options.samples, ranges=True, raises=self._sizes(view, situation)
-            )
-            self._decision = (key, situation, decision)
-        _, situation, decision = self._decision
+            self._thought = Thought(key, situation, self._sizes(view, situation), now)
+        thought = self._thought
+        situation = thought.situation
+        if not thought.done:
+            decision = thought.result = self._simulate(situation.hand, thought.raises)
+            limit = self.options.think or (THINK_PLAYING if self.options.play else THINK_ADVISING)
+            thought.done = self._settled(decision) or time.monotonic() - thought.since > limit
+            if not thought.done:
+                table = self._table()
+                self._tell("pensando", "Simulando…", situation=table, analysis=decision, busy=True, notes=situation.notes)
+                return 0.0
+        decision = thought.result
         if self._limit_reached():
             return 0.4
         if not self.options.play:
-            self._tell("consejo", f"Yo haría esto: {_lower(decision['label'])}.", decision=decision)
-            return 0.4
+            self._tell("consejo", f"Yo haría esto: {_lower(decision['label'])}.", situation=self._table(),
+                       analysis=decision, busy=False, notes=situation.notes)
+            return 0.3
         if not self._countdown(decision):
             return 0.1
         fresh = self._look()
@@ -217,13 +268,13 @@ class Pilot:
             if busy != waiting:
                 waiting = busy
                 text = "Estás usando el ratón: espero." if busy else f"Voy a jugar: {_lower(decision['label'])}."
-                self._tell("a punto", text, decision=decision, margin=margin)
+                self._tell("a punto", text, situation=self._table(), analysis=decision, busy=False, margin=margin)
         return True
 
     # --- Pulsar ------------------------------------------------------------------------------------
 
     def _play(self, decision: dict, situation: Situation, view: TableView, key: tuple) -> None:
-        action = decision["action"]
+        action, table = decision["action"], self._table()
         while self._presses < MAX_PRESSES:
             done = self._press_raise(action, situation, view) if action[0] == "r" else self._press(action, view)
             if done is None:
@@ -231,7 +282,7 @@ class Pilot:
                     self._give_up(key, f"Quiero jugar «{decision['label']}» y no encuentro el botón. Púlsalo tú.")
                 return
             self._presses += 1
-            self._tell("pulsando", f"{decision['label']}.")
+            self._tell("pulsando", f"{decision['label']}.", situation=table, analysis=decision, busy=False)
             result, view = self._wait_reaction(view)
             if result == "jugado":
                 self.follower.acted(done)
@@ -239,7 +290,7 @@ class Pilot:
                 return
             if result == "cambio":
                 # Siguen siendo las mismas cartas con otros botones: la app pide concretar la subida.
-                self._last_key = self._decision = None
+                self._last_key = self._thought = None
                 return
         self._give_up(key, f"He pulsado «{decision['label']}» y la app no responde. Mira a ver qué pasa.")
 
@@ -248,7 +299,7 @@ class Pilot:
         self._tell("atascado", why)
 
     def _new_turn(self) -> None:
-        self._last_key = self._played_key = self._decision = self._turn_since = None
+        self._last_key = self._played_key = self._thought = self._turn_since = None
         self._presses = 0
 
     def _press(self, action: str, view: TableView) -> str | None:
@@ -343,7 +394,7 @@ class Pilot:
                     self.follower.acted(done)
                     self._new_turn()
                 return 0.1
-        self._tell("duda", f"{why} Te toca a ti." if long else why, decision=None)
+        self._tell("duda", f"{why} Te toca a ti." if long else why, analysis=None, busy=False)
         return 0.3
 
     # --- Cuentas ------------------------------------------------------------------------------------

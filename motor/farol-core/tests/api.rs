@@ -30,7 +30,7 @@ fn hand(stacks: &[u32], button: usize, cards: &str, board: &str, actions: &str) 
 }
 
 fn decide(hand: Value) -> Value {
-    ask(json!({ "op": "decide", "hand": hand })).unwrap()
+    ask(json!({ "op": "think", "hand": hand })).unwrap()
 }
 
 fn choice<'a>(d: &'a Value, start: &str) -> &'a Value {
@@ -102,7 +102,7 @@ fn folding_is_the_zero_of_the_scale() {
 #[test]
 fn only_offers_the_raises_the_app_has() {
     let h = hand(&[2000; 3], 0, "As Ks", "", "");
-    let limited = |raises: Value| ask(json!({ "op": "decide", "hand": h, "opts": { "raises": raises } })).unwrap();
+    let limited = |raises: Value| ask(json!({ "op": "think", "hand": h, "opts": { "raises": raises } })).unwrap();
     let raises = |d: &Value| -> Vec<String> {
         let mut v: Vec<String> = d["choices"].as_array().unwrap().iter().map(|c| c["action"].as_str().unwrap().to_string()).filter(|a| a.starts_with('r')).collect();
         v.sort();
@@ -183,6 +183,42 @@ fn practice_rivals_play_legal_moves() {
 }
 
 #[test]
+fn keeps_simulating_the_same_spot() {
+    let h = hand(&[2000; 4], 0, "As Ks", "Kh 7d 2c", "r60 c f c x x");
+    let more = |h: &Value, seed: u32| ask(json!({ "op": "think", "hand": h, "opts": { "samples": 1000, "seed": seed, "more": true } })).unwrap();
+    let start = more(&h, 1);
+    assert_eq!(start["samples"], 1000);
+    let mut last = start.clone();
+    for seed in 2..12 {
+        last = more(&h, seed);
+    }
+    assert_eq!(last["samples"], 11000);
+    let error = |d: &Value| choice(d, "r")["error_bb"].as_f64().unwrap();
+    assert!(error(&last) < error(&start), "simular más tiene que afinar: {} y {}", error(&start), error(&last));
+    // Otra situación empieza de cero, y sin pedir `more` también.
+    assert_eq!(more(&hand(&[2000; 4], 0, "As Qs", "Kh 7d 2c", "r60 c f c x x"), 1)["samples"], 1000);
+    assert_eq!(ask(json!({ "op": "think", "hand": h, "opts": { "samples": 500 } })).unwrap()["samples"], 500);
+}
+
+#[test]
+fn says_how_it_is_going_between_turns() {
+    // Turno de otro: no hay nada que decidir, pero sí cómo va la mano y un ejemplo de lo simulado.
+    let d = decide(hand(&[2000; 3], 0, "As Ad", "Kh 7d 2c", "r60 c c"));
+    assert_eq!((d["action"].clone(), d["choices"].clone()), (Value::Null, json!([])));
+    assert!(d["equity"].as_f64().unwrap() > 0.6, "{d}");
+    assert_eq!(d["opponents"].as_array().unwrap().len(), 2);
+    let example = &d["example"];
+    let mut cards: Vec<String> = ["As", "Ad", "Kh", "7d", "2c"].map(String::from).to_vec();
+    for c in example["cards"].as_array().unwrap().iter().flat_map(|x| x["cards"].as_array().unwrap()).chain(example["board"].as_array().unwrap()) {
+        cards.push(c.as_str().unwrap().into());
+    }
+    assert_eq!(cards.len(), 11, "dos rivales y dos cartas por salir: {example}");
+    cards.sort();
+    cards.dedup();
+    assert_eq!(cards.len(), 11, "ninguna carta repetida: {example}");
+}
+
+#[test]
 fn deals_different_cards() {
     let d = ask(json!({ "op": "deal", "players": 9, "seed": 3 })).unwrap();
     let mut all: Vec<&str> = d["holes"].as_array().unwrap().iter().flat_map(|h| h.as_array().unwrap()).chain(d["board"].as_array().unwrap()).map(|c| c.as_str().unwrap()).collect();
@@ -194,12 +230,12 @@ fn deals_different_cards() {
 
 #[test]
 fn explains_what_is_wrong() {
-    let bad = |h: Value| ask(json!({ "op": "decide", "hand": h })).unwrap_err();
+    let bad = |h: Value| ask(json!({ "op": "think", "hand": h })).unwrap_err();
     assert_eq!(bad(hand(&[2000; 3], 0, "As As", "", "")), "la carta As está repetida");
     assert_eq!(bad(hand(&[2000; 3], 0, "As Xx", "", "")), "carta no reconocida: «Xx»");
-    assert_eq!(bad(hand(&[2000; 3], 0, "As Ks", "", "c")), "no es el turno del héroe");
     assert_eq!(bad(hand(&[2000; 3], 0, "", "", "")), "cada jugador lleva 2 cartas, no 0");
     assert!(bad(hand(&[2000; 3], 0, "As Ks", "", "x")).starts_with("acción 1"));
+    assert_eq!(bad(hand(&[2000; 3], 0, "As Ks", "", "f c")), "el héroe ya no está en la mano");
     assert_eq!(bad(hand(&[2000], 0, "As Ks", "", "")), "la mesa admite de 2 a 10 jugadores, no 1");
     assert!(ask(json!({ "op": "volar" })).unwrap_err().contains("volar"));
     assert!(serde_json::from_str::<Value>(&call(plan(), "{no es json")).unwrap()["error"].is_string());

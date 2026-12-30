@@ -1,6 +1,6 @@
 //! Jugadores para el simulador.
 
-use farol_core::agent::{learn, Decision, Hand, Settings, Tracker};
+use farol_core::agent::{learn, Decision, Hand, Settings, Tally, Tracker};
 use farol_core::cards::Card;
 use farol_core::ctx::{options, N_ACT};
 use farol_core::game::{Act, State};
@@ -18,9 +18,42 @@ pub struct View<'a> {
     pub who: &'a [usize],
 }
 
+/// Tipos de jugada que se miden por separado. Farolear es subir con pocas opciones de ganar.
+pub const MOVES: [&str; 4] = ["retirarse", "pasar/pagar", "subir", "farolear"];
+/// Por debajo de esta probabilidad de ganar, subir cuenta como farol.
+const BLUFF: f32 = 0.35;
+
+/// Lo que esperaba ganar y lo que acabó ganando, por ronda y tipo de jugada.
+#[derive(Clone, Default)]
+pub struct Forecast(pub [[Gap; MOVES.len()]; 4]);
+
+#[derive(Clone, Copy, Default)]
+pub struct Gap {
+    pub n: f64,
+    pub expected: f64,
+    pub real: f64,
+    /// Suma de los cuadrados de la diferencia, para el error de la media.
+    pub squares: f64,
+}
+
+impl Forecast {
+    pub fn merge(&mut self, other: &Forecast) {
+        for (a, b) in self.0.iter_mut().flatten().zip(other.0.iter().flatten()) {
+            a.n += b.n;
+            a.expected += b.expected;
+            a.real += b.real;
+            a.squares += b.squares;
+        }
+    }
+}
+
 pub trait Player: Send {
     fn act(&mut self, v: &View, rng: &mut Rng) -> Act;
-    fn end(&mut self, _hand: &Hand, _shown: &[Option<[Card; 2]>], _who: &[usize]) {}
+    /// Fin de la mano. `won` es lo que ha cobrado cada asiento y `paid` lo que había puesto.
+    fn end(&mut self, _hand: &Hand, _shown: &[Option<[Card; 2]>], _who: &[usize], _won: &[f64], _paid: &[i32]) {}
+    fn forecast(&self) -> Option<&Forecast> {
+        None
+    }
 }
 
 impl Player for Human {
@@ -72,11 +105,14 @@ pub struct Farol<'a> {
     pub cfg: Settings,
     pub learns: bool,
     pub profiles: Vec<Profile>,
+    /// Decisiones de la mano en curso: asiento, ronda, tipo, lo que esperaba y lo que ya había puesto.
+    pending: Vec<(usize, usize, usize, f32, i32)>,
+    forecast: Forecast,
 }
 
 impl<'a> Farol<'a> {
     pub fn new(plan: &'a Plan, cfg: Settings, learns: bool, people: usize) -> Self {
-        Farol { plan, cfg, learns, profiles: vec![Profile::default(); people] }
+        Farol { plan, cfg, learns, profiles: vec![Profile::default(); people], pending: vec![], forecast: Forecast::default() }
     }
 
     fn table(&self, who: &[usize]) -> Vec<Profile> {
@@ -89,17 +125,39 @@ impl<'a> Farol<'a> {
         h.hole = Some(v.hole);
         let mut t = Tracker::new(self.plan, &h, &self.table(v.who));
         t.replay(&h.actions).expect("historial válido");
-        t.decide(&Settings { seed, ..self.cfg }, None).expect("decisión")
+        t.decide(&Settings { seed, ..self.cfg }, None, &mut Tally::default()).expect("decisión")
     }
 }
 
 impl Player for Farol<'_> {
     fn act(&mut self, v: &View, rng: &mut Rng) -> Act {
         let d = self.decide(v, rng.next_u64());
-        d.choices[d.best].act
+        let c = &d.choices[d.best];
+        let kind = match c.act {
+            Act::Fold => 0,
+            Act::Check | Act::Call => 1,
+            Act::RaiseTo(_) if d.equity < BLUFF && v.state.street > 0 => 3,
+            Act::RaiseTo(_) => 2,
+        };
+        let seat = v.state.to_act as usize;
+        self.pending.push((seat, v.state.street as usize, kind, c.ev, v.state.paid[seat]));
+        c.act
     }
 
-    fn end(&mut self, hand: &Hand, shown: &[Option<[Card; 2]>], who: &[usize]) {
+    fn forecast(&self) -> Option<&Forecast> {
+        Some(&self.forecast)
+    }
+
+    fn end(&mut self, hand: &Hand, shown: &[Option<[Card; 2]>], who: &[usize], won: &[f64], paid: &[i32]) {
+        for (seat, street, kind, expected, before) in self.pending.drain(..) {
+            let real = (won[seat] - (paid[seat] - before) as f64) / hand.bb as f64;
+            let expected = expected as f64 / hand.bb as f64;
+            let t = &mut self.forecast.0[street][kind];
+            t.n += 1.0;
+            t.expected += expected;
+            t.real += real;
+            t.squares += (real - expected).powi(2);
+        }
         if self.learns {
             let mut p = self.table(who);
             learn(self.plan, hand, shown, &mut p).expect("historial válido");

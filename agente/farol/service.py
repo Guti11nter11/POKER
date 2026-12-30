@@ -213,7 +213,9 @@ class Service:
             # Se cargan al empezar: abrir la página no tiene por qué esperar a los modelos.
             from .vision.table import TableReader
 
-            self._tools = TableReader(), Brain()
+            brain = Brain()
+            brain.warm_up()
+            self._tools = TableReader(), brain
         return self._tools
 
     def _load_profile(self) -> Profile:

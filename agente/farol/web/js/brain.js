@@ -1,6 +1,12 @@
 // Cliente del cerebro: cada petición es una promesa que resuelve el hilo de `brain-worker.js`.
 
-import { randomSeed } from './util.js';
+import { randomSeed, wait } from './util.js';
+
+/** Lo que dura cada tanda de simulaciones y cada cuánto se enseñan, en milisegundos. */
+const SLICE = 55;
+const FRAME = 90;
+/** Más allá, las cifras ya no cambian. */
+const MAX_SAMPLES = 400000;
 
 export class Brain {
   #worker = new Worker(new URL('./brain-worker.js', import.meta.url));
@@ -39,8 +45,23 @@ export class Brain {
     return this.call('view', { hand });
   }
 
-  decide(hand, { samples = 12000, ranges = true, raises } = {}) {
-    return this.call('decide', { hand, opts: { samples, ranges, raises, seed: randomSeed() } });
+  /**
+   * Piensa en directo: simula por tandas durante `time` milisegundos y pasa cada resultado, cada vez más
+   * fino, a `onUpdate`. Devuelve el último. Si `signal` se cancela, lo deja donde esté.
+   */
+  async think(hand, { time = 2500, onUpdate = () => {}, signal, raises } = {}) {
+    const start = performance.now();
+    let samples = 4000;
+    for (;;) {
+      const before = performance.now();
+      const result = await this.call('think', { hand, opts: { samples, raises, ranges: true, more: true, seed: randomSeed() } });
+      const now = performance.now();
+      if (signal?.aborted || now - start >= time || result.samples >= MAX_SAMPLES) return result;
+      onUpdate(result);
+      // Tandas de unas centésimas: la página se refresca a menudo y el ordenador respira entre medias.
+      samples = Math.min(20000, Math.max(1000, Math.round((samples * SLICE) / (now - before + 1) / 250) * 250));
+      await wait(Math.max(0, FRAME - (now - before)));
+    }
   }
 
   deal(players) {

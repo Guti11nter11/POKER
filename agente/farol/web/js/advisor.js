@@ -1,12 +1,13 @@
-// Consejero: la partida va en otro sitio y aquí se pone la mesa tal como se ve.
+// «A mano»: la partida va en otro sitio y aquí se pone la mesa tal como se ve. Sirve cuando Farol no
+// puede mirar la pantalla.
 //
 // Solo hay que decir quién se ha retirado y cuánto han apostado los demás. El motor reconstruye
 // con eso la mano completa (operación `catch_up`), así que lo que cada uno hizo en rondas
 // anteriores también cuenta.
 
 import { ActionBar } from './actions.js';
+import { Analysis } from './analysis.js';
 import { pickCards } from './cards.js';
-import { renderDecision } from './thinking.js';
 import { $, el, money, openDialog, parseNumber, store } from './util.js';
 
 const STREETS = ['Antes del flop', 'Flop', 'Turn', 'River'];
@@ -16,7 +17,7 @@ const DEFAULTS = { players: 6, sb: 1, bb: 2, stack: 200, dealer: 0, people: [] }
 const NAMES = ['Tú', 'Jugador 2', 'Jugador 3', 'Jugador 4', 'Jugador 5', 'Jugador 6', 'Jugador 7', 'Jugador 8', 'Jugador 9'];
 
 export class Advisor {
-  #brain; #table; #ui; #bar;
+  #brain; #table; #ui; #bar; #sheet;
   #setup;
   #mode = 'fold';
   #state = null;
@@ -30,6 +31,7 @@ export class Advisor {
       undo: $('.deshacer', root), fresh: $('.nueva', root), settings: $('.ajustes', root), thinking: $('.pensar', root),
     };
     this.#bar = new ActionBar(this.#ui.actions);
+    this.#sheet = new Analysis(this.#ui.thinking);
     this.#table = makeTable($('.mesa', root), {
       onSeat: (i) => this.#touchSeat(i), onBoard: () => this.#touchBoard(), onHole: () => this.#pickHole(),
     });
@@ -91,7 +93,7 @@ export class Advisor {
     this.#undo = [];
     this.#mode = 'fold';
     this.#bar.clear();
-    this.#ui.thinking.replaceChildren(el('header', {}, el('h2', {}, 'Cuéntale la mano')),
+    this.#sheet.replace(el('header', {}, el('h2', {}, 'Cuéntale la mano')),
       el('ul', { class: 'razones pasos' }, ['Elige tus dos cartas.', 'Marca quién se ha retirado y quién ha subido.', 'Pregunta qué hacer. Luego di qué has hecho y sigue con la carta siguiente.'].map((t) => el('li', {}, t))));
     this.#draw();
   }
@@ -219,11 +221,12 @@ export class Advisor {
 
   async #ask() {
     const hand = await this.#rebuild(0);
-    const decision = await this.#brain.decide(hand, { samples: 20000 });
+    this.#say('Simulando…');
+    const decision = await this.#brain.think(hand, { time: 2000, onUpdate: (r) => this.#sheet.show(r, { busy: true }) });
     const view = await this.#brain.view(hand);
     this.#save();
     Object.assign(this.#state, { hand, decision, bets: view.players.map((p) => p.bet), paidBefore: view.players.map((p) => p.paid - p.bet) });
-    renderDecision(this.#ui.thinking, decision);
+    this.#sheet.show(decision);
     this.#draw();
     this.#say(`Farol: ${decision.label.toLowerCase()}. ¿Qué has hecho tú?`);
     this.#bar.ask(view, this.#setup.bb / 2).then((action) => this.#guard(() => this.#played(hand, action)));

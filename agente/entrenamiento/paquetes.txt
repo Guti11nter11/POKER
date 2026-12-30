@@ -1,0 +1,208 @@
+# Todo lo que se descarga para entrenar, con su versión exacta. Lo lee descargar.py.
+# Son recursos de otras personas: se usan para entrenar y no se guardan en el repositorio.
+
+# Barajas publicadas en npm
+npm @cardgamesplay/klondike@0.1.1
+npm @heruka_urgyen/react-playing-cards@0.5.0
+npm @uwu-codes/generate-cards@1.0.0
+npm cardsJS@1.1.1
+npm playing-cards-png-svg@1.0.0
+npm react-casino@0.2.6
+npm tinker-spider-solitaire@0.1.3
+npm svelte-playing-cards@2.2.0
+npm svg-cards@4.0.2
+
+# Barajas y tipografías de Ubuntu 24.04
+deb fonts-dejavu-core http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb 324761b82c50d0ffefcfe21b58e820641cd7fde8
+deb fonts-dejavu-extra http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-extra_2.37-8_all.deb 50732b7dd13d07d65220f771e03fcfbd2bcfe29f
+deb fonts-freefont-ttf http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-freefont/fonts-freefont-ttf_20211204%2bsvn4273-2_all.deb c1cba8da1f772f3e14bf7d9b99d66bf067f69054
+deb fonts-hack http://archive.ubuntu.com/ubuntu/pool/universe/f/fonts-hack/fonts-hack_3.003-3_all.deb 3f4e5a9a5af02418f42392bbbf5237402bb5c8f3
+deb fonts-noto-core http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto/fonts-noto-core_20201225-2_all.deb dd8187da0b4903d2ccd445518094e92c4a6285a8
+deb fonts-quicksand http://archive.ubuntu.com/ubuntu/pool/universe/f/fonts-quicksand/fonts-quicksand_0.2016-2.1_all.deb 90e4323183e5d142a70ffe46404075e79ba9c393
+deb fonts-symbola http://archive.ubuntu.com/ubuntu/pool/universe/t/ttf-ancient-fonts/fonts-symbola_2.60-1.1_all.deb 3bade5de537a1d9bc8db847a3044c516d08c3b74
+deb fonts-unifont http://archive.ubuntu.com/ubuntu/pool/universe/u/unifont/fonts-unifont_15.1.01-1build1_all.deb b8cb3d12c46529f0a3a21eb970979c47eb0b4b82
+deb fonts-urw-base35 http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-urw-base35/fonts-urw-base35_20200910-8_all.deb ffce7589ddec26f314c08d5ddbe6f53814d6fb60
+deb gnome-cards-data http://archive.ubuntu.com/ubuntu/pool/universe/a/aisleriot/gnome-cards-data_3.22.31-1build2_all.deb 7876b6f9e4ef2bcb3168229522a075633bd888f3
+deb kdegames-card-data-kf5 http://archive.ubuntu.com/ubuntu/pool/universe/libk/libkdegames/kdegames-card-data-kf5_23.08.5-0ubuntu3_all.deb a29231eddf192b6286ab63398117d5917bffbe13
+deb pysolfc-cardsets http://archive.ubuntu.com/ubuntu/pool/universe/p/pysolfc-cardsets/pysolfc-cardsets_2.0%2bdfsg2-2.1_all.deb 68841b1d5fae65213191e47462fc4883e3efbe34
+
+# Símbolos e iconos
+npm @twemoji/svg@15.0.0
+npm openmoji@17.0.0
+npm @iconify-json/noto@1.2.10
+npm @iconify-json/fluent-emoji-flat@1.2.6
+npm @iconify-json/fxemoji@1.2.2
+npm @iconify-json/emojione@1.2.3
+npm @iconify-json/emojione-v1@1.2.3
+npm @iconify-json/mdi@1.2.3
+npm @iconify-json/bi@1.2.7
+npm @iconify-json/ion@1.2.8
+npm @iconify-json/ph@1.2.2
+npm @iconify-json/mingcute@1.2.10
+npm @iconify-json/tabler@1.2.55
+npm @iconify-json/streamline@1.2.5
+npm @iconify-json/game-icons@1.2.4
+
+# Fondos: fotos (Imagenette), pantallas de móvil (Rico) y páginas web
+hf imagenette frgfm/imagenette 320px/validation-00000-of-00001.parquet
+hf rico ThomasDh-C/RicoScreenshots data/train-00000-of-00015.parquet
+hf webui ronantakizawa/webui data/validation-00000-of-00003.parquet
+
+# Tipografías
+npm @fontsource/abril-fatface@6.0.0
+npm @fontsource/acme@6.0.0
+npm @fontsource/alfa-slab-one@6.0.1
+npm @fontsource/amaranth@6.0.0
+npm @fontsource/anton@6.0.1
+npm @fontsource/architects-daughter@6.0.0
+npm @fontsource/archivo@6.0.1
+npm @fontsource/archivo-black@6.0.0
+npm @fontsource/archivo-narrow@6.0.1
+npm @fontsource/arimo@6.0.1
+npm @fontsource/arvo@6.0.0
+npm @fontsource/asap@6.0.1
+npm @fontsource/asap-condensed@6.0.1
+npm @fontsource/baloo-2@6.0.1
+npm @fontsource/bangers@6.0.1
+npm @fontsource/barlow@6.0.1
+npm @fontsource/barlow-condensed@6.0.1
+npm @fontsource/barlow-semi-condensed@6.0.1
+npm @fontsource/bebas-neue@6.0.0
+npm @fontsource/bevan@6.0.1
+npm @fontsource/bitter@6.0.1
+npm @fontsource/black-ops-one@6.0.1
+npm @fontsource/bodoni-moda@6.0.0
+npm @fontsource/bungee@6.0.1
+npm @fontsource/cabin@6.0.1
+npm @fontsource/cabin-condensed@6.0.1
+npm @fontsource/caladea@6.0.1
+npm @fontsource/carlito@6.0.1
+npm @fontsource/catamaran@6.0.0
+npm @fontsource/caveat-brush@6.0.0
+npm @fontsource/changa-one@6.0.0
+npm @fontsource/chewy@6.0.0
+npm @fontsource/chivo@6.0.1
+npm @fontsource/cinzel@6.0.0
+npm @fontsource/comfortaa@6.0.1
+npm @fontsource/comic-neue@6.0.0
+npm @fontsource/cormorant-garamond@6.0.1
+npm @fontsource/courgette@6.0.0
+npm @fontsource/courier-prime@6.0.0
+npm @fontsource/cousine@6.0.1
+npm @fontsource/crete-round@6.0.0
+npm @fontsource/crimson-text@6.0.1
+npm @fontsource/dm-sans@6.0.1
+npm @fontsource/dm-serif-display@6.0.0
+npm @fontsource/dosis@6.0.1
+npm @fontsource/eb-garamond@6.0.1
+npm @fontsource/encode-sans-condensed@6.0.1
+npm @fontsource/exo@6.0.1
+npm @fontsource/exo-2@6.0.1
+npm @fontsource/figtree@6.0.0
+npm @fontsource/fira-sans@6.0.1
+npm @fontsource/fira-sans-condensed@6.0.1
+npm @fontsource/fira-sans-extra-condensed@6.0.1
+npm @fontsource/fjalla-one@6.0.1
+npm @fontsource/francois-one@6.0.1
+npm @fontsource/fredoka-one@6.0.1
+npm @fontsource/gelasio@6.0.1
+npm @fontsource/heebo@6.0.0
+npm @fontsource/hind@6.0.0
+npm @fontsource/ibm-plex-sans@6.0.1
+npm @fontsource/ibm-plex-sans-condensed@6.0.1
+npm @fontsource/ibm-plex-serif@6.0.1
+npm @fontsource/inter@6.0.1
+npm @fontsource/jetbrains-mono@6.0.1
+npm @fontsource/josefin-sans@6.0.1
+npm @fontsource/josefin-slab@6.0.0
+npm @fontsource/kanit@6.0.1
+npm @fontsource/kaushan-script@6.0.0
+npm @fontsource/khand@6.0.0
+npm @fontsource/lato@6.0.1
+npm @fontsource/league-gothic@6.0.1
+npm @fontsource/lexend@6.0.1
+npm @fontsource/libre-baskerville@6.0.1
+npm @fontsource/libre-bodoni@6.0.1
+npm @fontsource/libre-franklin@6.0.1
+npm @fontsource/lilita-one@6.0.0
+npm @fontsource/lobster@6.0.1
+npm @fontsource/luckiest-guy@6.0.0
+npm @fontsource/m-plus-rounded-1c@6.0.1
+npm @fontsource/manrope@6.0.0
+npm @fontsource/merienda@6.0.1
+npm @fontsource/merriweather@6.0.1
+npm @fontsource/montserrat@6.0.1
+npm @fontsource/mukta@6.0.0
+npm @fontsource/noto-emoji@6.0.0
+npm @fontsource/noto-sans@6.0.1
+npm @fontsource/noto-sans-symbols@6.0.0
+npm @fontsource/noto-sans-symbols-2@6.0.0
+npm @fontsource/noto-serif@6.0.1
+npm @fontsource/nunito@6.0.1
+npm @fontsource/nunito-sans@6.0.1
+npm @fontsource/old-standard-tt@6.0.1
+npm @fontsource/open-sans@6.0.1
+npm @fontsource/orbitron@6.0.0
+npm @fontsource/oswald@6.0.1
+npm @fontsource/outfit@6.0.0
+npm @fontsource/overpass@6.0.1
+npm @fontsource/pacifico@6.0.1
+npm @fontsource/passion-one@6.0.0
+npm @fontsource/pathway-gothic-one@6.0.1
+npm @fontsource/patrick-hand@6.0.1
+npm @fontsource/patua-one@6.0.0
+npm @fontsource/paytone-one@6.0.1
+npm @fontsource/permanent-marker@6.0.0
+npm @fontsource/pixelify-sans@6.0.0
+npm @fontsource/playfair-display@6.0.1
+npm @fontsource/playfair-display-sc@6.0.1
+npm @fontsource/plus-jakarta-sans@6.0.1
+npm @fontsource/poppins@6.0.0
+npm @fontsource/press-start-2p@6.0.0
+npm @fontsource/prompt@6.0.1
+npm @fontsource/pt-sans@6.0.0
+npm @fontsource/pt-sans-narrow@6.0.0
+npm @fontsource/pt-serif@6.0.0
+npm @fontsource/public-sans@6.0.1
+npm @fontsource/quicksand@6.0.1
+npm @fontsource/rajdhani@6.0.0
+npm @fontsource/raleway@6.0.1
+npm @fontsource/righteous@6.0.0
+npm @fontsource/roboto@6.0.1
+npm @fontsource/roboto-condensed@6.0.1
+npm @fontsource/roboto-mono@6.0.1
+npm @fontsource/roboto-slab@6.0.1
+npm @fontsource/rokkitt@6.0.1
+npm @fontsource/rubik@6.0.0
+npm @fontsource/russo-one@6.0.0
+npm @fontsource/rye@6.0.0
+npm @fontsource/saira@6.0.1
+npm @fontsource/saira-condensed@6.0.1
+npm @fontsource/saira-extra-condensed@6.0.1
+npm @fontsource/sancreek@6.0.0
+npm @fontsource/signika@6.0.1
+npm @fontsource/silkscreen@6.0.0
+npm @fontsource/six-caps@6.0.0
+npm @fontsource/slabo-27px@6.0.0
+npm @fontsource/sofia-sans-extra-condensed@6.0.0
+npm @fontsource/sora@6.0.1
+npm @fontsource/source-sans-pro@6.0.2
+npm @fontsource/source-serif-pro@6.0.1
+npm @fontsource/space-grotesk@6.0.1
+npm @fontsource/space-mono@6.0.1
+npm @fontsource/special-elite@6.0.0
+npm @fontsource/squada-one@6.0.0
+npm @fontsource/teko@6.0.0
+npm @fontsource/tinos@6.0.1
+npm @fontsource/titan-one@6.0.0
+npm @fontsource/titillium-web@6.0.0
+npm @fontsource/ubuntu@6.0.0
+npm @fontsource/ubuntu-condensed@6.0.0
+npm @fontsource/ultra@6.0.0
+npm @fontsource/urbanist@6.0.1
+npm @fontsource/varela-round@6.0.1
+npm @fontsource/vollkorn@6.0.1
+npm @fontsource/vt323@6.0.1
+npm @fontsource/work-sans@6.0.1
+npm @fontsource/yanone-kaffeesatz@6.0.1
+npm @fontsource/zilla-slab@6.0.0

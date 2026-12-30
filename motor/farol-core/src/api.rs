@@ -1,9 +1,10 @@
 //! Interfaz en JSON del cerebro. Es la única puerta que usan el navegador y Python.
 //!
-//! No guarda estado: una mano es su reparto inicial más la lista de acciones, y todo se deduce
-//! de ahí. Las cantidades van en las unidades de la mesa (fichas, euros…), con decimales si hace falta.
+//! Una mano es su reparto inicial más la lista de acciones, y todo se deduce de ahí. Lo único que se
+//! recuerda entre peticiones son las simulaciones de la última situación, para poder seguir pensando
+//! sobre ella (`more`). Las cantidades van en las unidades de la mesa, con decimales si hace falta.
 
-use crate::agent::{board_len, is_all_in, learn, range_grid, range_width, Hand, Settings, Tracker};
+use crate::agent::{board_len, is_all_in, learn, range_grid, range_width, Decision, Hand, Settings, Tally, Tracker};
 use crate::cards::{card_str, parse_card, Card};
 use crate::eval::Eval;
 use crate::game::{bit, Act, State, MAXP, PREFLOP};
@@ -15,6 +16,7 @@ use crate::plan::Plan;
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlayerIn {
@@ -233,7 +235,7 @@ pub fn view(h: &HandIn) -> Result<Value, String> {
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct DecideOpts {
+pub struct ThinkOpts {
     pub samples: u32,
     pub boards: usize,
     pub seed: u64,
@@ -241,42 +243,47 @@ pub struct DecideOpts {
     pub ranges: bool,
     /// Si se indica, solo se puede subir hasta estas cantidades (los botones que ofrece la app).
     pub raises: Option<Vec<f64>>,
+    /// Pensar en directo: se sigue con las simulaciones de la petición anterior si la situación es la
+    /// misma, y se afinan las cifras de todas las opciones aunque la jugada ya esté clara.
+    pub more: bool,
 }
 
-impl Default for DecideOpts {
+impl Default for ThinkOpts {
     fn default() -> Self {
         let s = Settings::default();
-        DecideOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None }
+        ThinkOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None, more: false }
     }
 }
 
-/// Decide por el héroe y explica por qué.
-pub fn decide(plan: &Plan, h: &HandIn, opts: &DecideOpts) -> Result<Value, String> {
+thread_local! {
+    /// La última situación pensada y lo simulado sobre ella.
+    static THOUGHT: RefCell<(String, Tally)> = RefCell::default();
+}
+
+/// Decide por el héroe y explica por qué. Si no es su turno, dice cómo va: cuántas veces ganaría y qué
+/// pueden llevar los demás, con `action` a `null` y sin opciones.
+pub fn think(plan: &Plan, h: &HandIn, opts: &ThinkOpts) -> Result<Value, String> {
+    let id = format!("{} {:?}", serde_json::to_string(h).map_err(|e| e.to_string())?, opts.raises);
+    let (old, mut tally) = THOUGHT.take();
+    if !opts.more || old != id {
+        tally = Tally::default();
+    }
+    let answer = think_on(plan, h, opts, &mut tally);
+    if answer.is_ok() {
+        THOUGHT.set((id, tally));
+    }
+    answer
+}
+
+fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Result<Value, String> {
     let p = h.parse()?;
     let mut t = Tracker::new(plan, &p.hand, &p.profiles);
     t.replay(&p.hand.actions)?;
-    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, ..Default::default() };
-    let raises: Option<Vec<i32>> = opts.raises.as_ref().map(|v| v.iter().map(|x| (x * p.scale).round() as i32).collect());
-    let d = t.decide(&cfg, raises.as_deref())?;
+    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, thorough: opts.more, ..Default::default() };
     let s = &t.state;
     let bb = p.hand.bb as f32;
-    let label = |a: Act| {
-        let all_in = is_all_in(s, a);
-        match a {
-            Act::Fold => "Retirarse".to_string(),
-            Act::Check => "Pasar".to_string(),
-            Act::Call if all_in => format!("Pagar all-in ({})", money(p.out(d.to_call))),
-            Act::Call => format!("Pagar {}", money(p.out(d.to_call))),
-            Act::RaiseTo(x) if all_in => format!("All-in ({})", money(p.out(x))),
-            Act::RaiseTo(x) if s.cur_bet == 0 => format!("Apostar {}", money(p.out(x))),
-            Act::RaiseTo(x) => format!("Subir a {}", money(p.out(x))),
-        }
-    };
-    let best = &d.choices[d.best];
-    let mut order: Vec<usize> = (0..d.choices.len()).collect();
-    order.sort_by(|&a, &b| d.choices[b].ev.total_cmp(&d.choices[a].ev));
     let opponents: Vec<Value> = (0..s.n)
-        .filter(|&q| q != s.to_act && s.is_in(q))
+        .filter(|&q| q != t.hero && s.is_in(q))
         .map(|q| {
             let r = &t.ranges[q as usize];
             let mut o = json!({
@@ -293,33 +300,65 @@ pub fn decide(plan: &Plan, h: &HandIn, opts: &DecideOpts) -> Result<Value, Strin
         .collect();
     let hole = t.hole.ok_or("faltan las cartas del héroe")?;
     let made = describe(hole, t.current_board());
-    let odds = d.to_call as f32 / (d.pot + d.to_call).max(1) as f32;
-    Ok(json!({
-        "action": p.act_str(best.act),
-        "label": label(best.act),
-        "ev_bb": round(best.ev / bb, 3),
-        "equity": round(d.equity, 4),
-        "pot_odds": round(odds, 4),
-        "pot": p.out(d.pot),
-        "to_call": p.out(d.to_call),
-        "hand": made,
-        "choices": order.iter().map(|&i| {
-            let c = &d.choices[i];
-            json!({
-                "action": p.act_str(c.act),
-                "label": label(c.act),
-                "ev_bb": round(c.ev / bb, 3),
-                "error_bb": if c.act == Act::Fold { 0.0 } else { round(c.se / bb, 3) },
-                "book": round(c.book, 3),
-                "best": i == d.best,
+    let mut out = json!({ "action": null, "label": null, "choices": [], "to_call": 0, "pot_odds": 0, "pot": p.out(s.pot()) });
+    if s.over || s.to_act != t.hero {
+        let equity = t.watch(&cfg, tally)?;
+        out["reasons"] = json!([standing(equity, &made, s, opponents.len())]);
+    } else {
+        let raises: Option<Vec<i32>> = opts.raises.as_ref().map(|v| v.iter().map(|x| (x * p.scale).round() as i32).collect());
+        let d = t.decide(&cfg, raises.as_deref(), tally)?;
+        let label = |a: Act| {
+            let all_in = is_all_in(s, a);
+            match a {
+                Act::Fold => "Retirarse".to_string(),
+                Act::Check => "Pasar".to_string(),
+                Act::Call if all_in => format!("Pagar all-in ({})", money(p.out(d.to_call))),
+                Act::Call => format!("Pagar {}", money(p.out(d.to_call))),
+                Act::RaiseTo(x) if all_in => format!("All-in ({})", money(p.out(x))),
+                Act::RaiseTo(x) if s.cur_bet == 0 => format!("Apostar {}", money(p.out(x))),
+                Act::RaiseTo(x) => format!("Subir a {}", money(p.out(x))),
+            }
+        };
+        let best = &d.choices[d.best];
+        let mut order: Vec<usize> = (0..d.choices.len()).collect();
+        order.sort_by(|&a, &b| d.choices[b].ev.total_cmp(&d.choices[a].ev));
+        let odds = d.to_call as f32 / (d.pot + d.to_call).max(1) as f32;
+        out["action"] = json!(p.act_str(best.act));
+        out["label"] = json!(label(best.act));
+        out["ev_bb"] = json!(round(best.ev / bb, 3));
+        out["pot_odds"] = json!(round(odds, 4));
+        out["to_call"] = json!(p.out(d.to_call));
+        out["choices"] = order
+            .iter()
+            .map(|&i| {
+                let c = &d.choices[i];
+                json!({
+                    "action": p.act_str(c.act),
+                    "label": label(c.act),
+                    "ev_bb": round(c.ev / bb, 3),
+                    "error_bb": if c.act == Act::Fold { 0.0 } else { round(c.se / bb, 3) },
+                    "book": round(c.book, 3),
+                    "best": i == d.best,
+                })
             })
-        }).collect::<Vec<_>>(),
-        "opponents": opponents,
-        "reasons": reasons(&d, s, &made, bb, odds, &opponents),
-    }))
+            .collect();
+        out["reasons"] = json!(reasons(&d, s, &made, bb, odds, &opponents));
+    }
+    out["equity"] = json!(round(tally.equity(), 4));
+    out["hand"] = json!(made);
+    out["samples"] = json!(tally.deals);
+    out["settled"] = json!(tally.settled());
+    if let Some(e) = &tally.example {
+        out["example"] = json!({
+            "cards": e.cards.iter().map(|(q, c)| json!({ "seat": q, "cards": c.map(card_str) })).collect::<Vec<_>>(),
+            "board": e.board.iter().map(|&c| card_str(c)).collect::<Vec<_>>(),
+            "shared_by": e.shared_by,
+        });
+    }
+    out["opponents"] = json!(opponents);
+    Ok(out)
 }
 
-/// Los `f32` se redondean antes de salir: en JSON, 0,1 no debe llegar como 0,10000000149.
 fn round(x: f32, digits: i32) -> f64 {
     let k = 10f64.powi(digits);
     (x as f64 * k).round() / k
@@ -351,14 +390,20 @@ fn bbs(x: f32) -> String {
     format!("{:+.1}", x).replace('.', ",")
 }
 
-/// Explicación breve, en español, de los números que hay detrás de la decisión.
-fn reasons(d: &crate::agent::Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Value]) -> Vec<String> {
-    let best = &d.choices[d.best];
-    let n = opps.len();
-    let mut out = Vec::new();
-    let against = if n == 1 { "contra lo que puede llevar tu rival".into() } else { format!("contra lo que pueden llevar tus {n} rivales") };
+/// Cómo va el héroe ahora mismo, en una frase.
+fn standing(equity: f32, made: &str, s: &State, rivals: usize) -> String {
+    let against = match rivals {
+        1 => "contra lo que puede llevar tu rival".to_string(),
+        n => format!("contra lo que pueden llevar tus {n} rivales"),
+    };
     let what = if s.street == PREFLOP { format!("Con {made}") } else { format!("Tienes {made}:") };
-    out.push(format!("{what} ganas el {} de las veces {against}.", pct(d.equity)));
+    format!("{what} ganas el {} de las veces {against}.", pct(equity))
+}
+
+/// Explicación breve, en español, de los números que hay detrás de la decisión.
+fn reasons(d: &Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Value]) -> Vec<String> {
+    let best = &d.choices[d.best];
+    let mut out = vec![standing(d.equity, made, s, opps.len())];
     if d.to_call > 0 {
         let cmp = if d.equity >= odds { "Tienes más de lo necesario" } else { "No llegas a lo necesario" };
         out.push(format!("Para que pagar salga a cuenta hace falta ganar el {}. {cmp}.", pct(odds)));
@@ -400,7 +445,8 @@ pub fn learn_from(plan: &Plan, h: &HandIn) -> Result<Value, String> {
 /// Acción de un bot de práctica con estilo propio, o de Farol si el estilo es `farol`.
 pub fn bot(plan: &Plan, h: &HandIn, style: &str, seed: u64, samples: u32) -> Result<Value, String> {
     if style == "farol" {
-        let d = decide(plan, h, &DecideOpts { samples, boards: 60, seed, ranges: false, raises: None })?;
+        let opts = ThinkOpts { samples, boards: 60, seed, ranges: false, ..Default::default() };
+        let d = think_on(plan, h, &opts, &mut Tally::default())?;
         return Ok(json!({ "action": d["action"], "label": d["label"] }));
     }
     let human = Human::by_name(style).ok_or_else(|| format!("no hay ningún bot llamado «{style}»"))?;
@@ -502,12 +548,12 @@ pub fn call(plan: &Plan, request: &str) -> String {
         let seed = |v: Value| v.as_u64().unwrap_or(1);
         match op.as_str() {
             "view" => view(&read(take("hand"), "mano")?),
-            "decide" => {
+            "think" => {
                 let opts = match take("opts") {
-                    Value::Null => DecideOpts::default(),
+                    Value::Null => ThinkOpts::default(),
                     o => read(o, "opciones")?,
                 };
-                decide(plan, &read(take("hand"), "mano")?, &opts)
+                think(plan, &read(take("hand"), "mano")?, &opts)
             }
             "learn" => learn_from(plan, &read(take("hand"), "mano")?),
             "bot" => {

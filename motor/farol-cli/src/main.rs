@@ -21,7 +21,7 @@ const HELP: &str = "Uso: farol <orden> [--opción valor]
   podar      --plan plan.bin --salida mini.bin        quita las situaciones poco entrenadas
              [--visitas-pre 10 --visitas-post 10]     (mínimo, en potencias de 2)
   simular    --plan plan.bin --mesa farol,amigo,pagador,maniaco,roca,serio
-             [--repartos 500 --fichas 100 --simulaciones 2000 --hilos 4]
+             [--repartos 500 --fichas 100 --simulaciones 2000 --hilos 4 --pronosticos si]
              jugadores: farol, farol-sin-aprender, libro, amigo, pagador, maniaco, roca, serio, azar
 ";
 
@@ -124,6 +124,7 @@ fn main() {
                 },
                 threads,
                 seed: args.num("semilla", 1),
+                forecast: args.get("pronosticos") == Some("si"),
             });
         }
         "ayuda" | "" => println!("{HELP}"),

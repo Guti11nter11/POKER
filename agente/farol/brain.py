@@ -71,12 +71,26 @@ class Brain:
     def view(self, hand: dict) -> dict:
         return self.call("view", hand=hand)
 
-    def decide(
-        self, hand: dict, samples: int = 20_000, ranges: bool = False, raises: list[float] | None = None
+    def think(
+        self,
+        hand: dict,
+        samples: int = 20_000,
+        more: bool = False,
+        ranges: bool = False,
+        raises: list[float] | None = None,
     ) -> dict:
-        """`raises` limita las subidas a esas cantidades; `None` deja elegir cualquiera."""
-        opts = {"samples": samples, "seed": random_seed(), "ranges": ranges, "raises": raises}
-        return self.call("decide", hand=hand, opts=opts)
+        """Simula la mano y dice qué hacer, o cómo va si es el turno de otro.
+
+        Con `more` sigue sumando simulaciones a la última situación pensada, si es la misma.
+        `raises` limita las subidas a esas cantidades; `None` deja elegir cualquiera.
+        """
+        opts = {"samples": samples, "seed": random_seed(), "ranges": ranges, "raises": raises, "more": more}
+        return self.call("think", hand=hand, opts=opts)
+
+    def warm_up(self) -> None:
+        """Prepara lo que el motor calcula una sola vez, para que la primera jugada no espere."""
+        players = [{"name": "", "stack": 200, "cards": ["As", "Kd"]}, {"name": "", "stack": 200}]
+        self.think({"players": players, "button": 0, "sb": 1, "bb": 2, "hero": 0, "board": [], "actions": []}, 100)
 
     def deal(self, players: int) -> dict:
         return self.call("deal", players=players, seed=random_seed())
