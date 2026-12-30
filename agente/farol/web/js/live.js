@@ -383,7 +383,7 @@ export class Live {
       return [svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, class: b.kind }), label];
     }));
     const cards = p.seen.filter((b) => b.kind === 'carta' && b.text !== '??').length;
-    sight.textContent = cards ? `Seguridad de la lectura: ${Math.round(p.confidence * 100)} %.` : 'No veo cartas boca arriba.';
+    sight.textContent = cards ? `Puntuación interna de lectura: ${Math.round(p.confidence * 100)} %. No es un porcentaje de aciertos medido.` : 'No veo cartas boca arriba.';
   }
 
   /** Un aviso sonoro corto, porque la persona estará mirando la app y no esta página. */
