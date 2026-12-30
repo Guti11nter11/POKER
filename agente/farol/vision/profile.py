@@ -16,6 +16,8 @@ from .types import Box, TableView
 if TYPE_CHECKING:
     import numpy as np
 
+#: Versión del formato de `mesa.json`. La 1 no tenía zonas a ignorar ni confirmación.
+VERSION = 2
 #: Región relativa: x, y, ancho, alto.
 Region = tuple[float, float, float, float]
 
@@ -51,6 +53,76 @@ class Profile:
     slider: Region | None = None
     #: Rivales en el sentido de las agujas del reloj, desde la izquierda del héroe.
     seats: list[SeatRegions] = field(default_factory=list)
+    #: Zonas que se mueven solas (barras de tiempo, animaciones, avatares, chat): un cambio ahí no
+    #: obliga a volver a leer. Pueden estar pegadas o dentro de la zona de un asiento.
+    ignore: list[Region] = field(default_factory=list)
+    #: Si la persona ha dado el visto bueno. Solo un perfil confirmado se usa para leer.
+    confirmed: bool = False
+    version: int = VERSION
+
+    # --- qué falta
+
+    def missing(self) -> list[str]:
+        """Lo imprescindible que todavía no se sabe dónde está, dicho en llano. Vacía si está completo."""
+        out = []
+        if len(self.hole) != 2:
+            out.append("tus dos cartas")
+        if len(self.board) != 5:
+            out.append("las cartas de la mesa (hace falta ver el flop)")
+        if self.pot is None:
+            out.append("el bote")
+        if self.hero_stack is None:
+            out.append("tus fichas")
+        if not self.buttons:
+            out.append("los botones de jugar")
+        if not self.seats:
+            out.append("los rivales")
+        for i, seat in enumerate(self.seats, 1):
+            if seat.name is None or seat.stack is None:
+                out.append(f"el nombre o las fichas del rival {i}")
+        return out
+
+    def merge(self, other: Profile) -> None:
+        """Completa lo que falta con lo que trae otra propuesta. Lo que ya se sabe no se toca."""
+        if len(self.hole) != 2 and len(other.hole) == 2:
+            self.hole = list(other.hole)
+        if len(self.board) != 5 and len(other.board) == 5:
+            self.board = list(other.board)
+        for key in ("pot", "hero_stack", "hero_bet", "hero_dealer", "amount_field", "slider"):
+            if getattr(self, key) is None:
+                setattr(self, key, getattr(other, key))
+        for key, region in other.buttons.items():
+            self.buttons.setdefault(key, region)
+        for key, colors in other.look.items():
+            self.look.setdefault(key, colors)
+        old = self.seats
+        if len(other.seats) > len(old):
+            # Se ven más rivales que antes: manda la lectura nueva, sin perder lo que ya se sabía de cada uno.
+            self.seats, old = [SeatRegions(**asdict(s)) for s in other.seats], old
+            pairs = [(s, _same_seat(s, old)) for s in self.seats]
+        else:
+            pairs = [(s, _same_seat(s, other.seats)) for s in self.seats]
+        for seat, twin in pairs:
+            if twin is not None:
+                for f in fields(SeatRegions):
+                    if getattr(seat, f.name) is None:
+                        setattr(seat, f.name, getattr(twin, f.name))
+        for region in other.ignore:
+            if region not in self.ignore:
+                self.ignore.append(region)
+
+    def watched(self) -> list[tuple[str, Region]]:
+        """Todas las regiones, con su clase: cartas, texto, botón, repartidor o ignorar."""
+        out = [("cartas", r) for r in (*self.hole, *self.board)]
+        out += [("texto", r) for r in (self.pot, self.hero_stack, self.hero_bet) if r]
+        out += [("repartidor", self.hero_dealer)] if self.hero_dealer else []
+        out += [("boton", r) for r in self.buttons.values()]
+        for seat in self.seats:
+            out += [("texto", r) for r in (seat.name, seat.stack, seat.bet) if r]
+            out += [("cartas", seat.cards)] if seat.cards else []
+            out += [("repartidor", seat.dealer)] if seat.dealer else []
+        out += [("ignorar", r) for r in self.ignore]
+        return out
 
     # --- medidas
 
@@ -127,7 +199,12 @@ class Profile:
             return v if isinstance(v, dict) else {}
 
         singles = ("pot", "hero_stack", "hero_bet", "hero_dealer", "amount_field", "slider")
+        version = data.get("version")
+        # Un mesa.json de la versión 1 lo había preparado alguien a mano: se sigue usando como antes.
+        confirmed = data.get("confirmed") is True if isinstance(version, int) and version >= 2 else bool(data)
         return cls(
+            ignore=several(data.get("ignore")),
+            confirmed=confirmed,
             name=str(data.get("name", "")),
             hole=several(data.get("hole"))[:2],
             board=several(data.get("board"))[:5],
@@ -151,6 +228,24 @@ class Profile:
     @classmethod
     def load(cls, path: Path | str) -> Profile:
         return cls.from_dict(json.loads(Path(path).read_text("utf-8")))
+
+
+def _same_seat(seat: SeatRegions, others: list[SeatRegions]) -> SeatRegions | None:
+    """El asiento de otra lectura que es el mismo: el que tiene el nombre o las fichas en el mismo sitio."""
+
+    def middle(s: SeatRegions) -> tuple[float, float] | None:
+        r = s.name or s.stack
+        return (r[0] + r[2] / 2, r[1] + r[3] / 2) if r else None
+
+    here = middle(seat)
+    if here is None:
+        return None
+    best, gap = None, 0.06
+    for other in others:
+        there = middle(other)
+        if there is not None and (d := max(abs(here[0] - there[0]), abs(here[1] - there[1]))) < gap:
+            best, gap = other, d
+    return best
 
 
 def _five_slots(boxes: list[Box]) -> list[Box]:

@@ -1,0 +1,100 @@
+"""Calibración automática: Farol aprende la mesa de las lecturas buenas y la persona da el visto bueno."""
+
+import json
+
+import pytest
+from drawn_table import standard_table
+
+from farol.calibration import Calibrator
+from farol.service import Service, _WithProfile
+from farol.vision.profile import VERSION, Profile
+
+
+def _read(table, profile=None):
+    return table.reader().interpret(table.img, profile)
+
+
+def test_learns_the_table_from_a_good_reading():
+    table = standard_table()
+    calibrator = Calibrator()
+    assert not calibrator.ready and calibrator.state(Profile())["reads"] == 0
+    assert calibrator.offer(table.img, _read(table))
+    assert calibrator.ready, calibrator.draft.missing()
+    proposal = calibrator.proposal()
+    assert proposal.confirmed and len(proposal.seats) == 3
+    assert calibrator.picture_with_boxes()[:2] == b"\xff\xd8"  # un JPEG
+
+
+def test_a_doubtful_reading_teaches_nothing():
+    table = standard_table()
+    view = _read(table)
+    view.confidence = 0.5
+    calibrator = Calibrator()
+    assert not calibrator.offer(table.img, view)
+    assert calibrator.reads == 0 and calibrator.proposal() is None
+
+
+def test_missing_says_what_is_left():
+    assert Profile().missing()[:2] == ["tus dos cartas", "las cartas de la mesa (hace falta ver el flop)"]
+    table = standard_table()
+    full = Profile.from_view(_read(table), table.image.size, table.img)
+    assert full.missing() == []
+    full.seats[1].stack = None
+    assert full.missing() == ["el nombre o las fichas del rival 2"]
+
+
+def test_later_readings_fill_the_gaps():
+    table = standard_table()
+    full = Profile.from_view(_read(table), table.image.size, table.img)
+    partial = Profile.from_view(_read(table), table.image.size)
+    partial.board, partial.pot = [], None
+    partial.seats[0].bet = None
+    partial.merge(full)
+    assert partial.board == full.board and partial.pot == full.pot
+    assert partial.seats[0].bet == full.seats[0].bet
+
+
+def test_ignore_zones_survive_the_disk(tmp_path):
+    profile = Profile(pot=(0.4, 0.4, 0.2, 0.1), ignore=[(0.1, 0.5, 0.1, 0.01)], confirmed=True)
+    profile.save(tmp_path / "mesa.json")
+    again = Profile.load(tmp_path / "mesa.json")
+    assert again == profile and again.version == VERSION
+    assert ("ignorar", (0.1, 0.5, 0.1, 0.01)) in again.watched()
+
+
+def test_old_profiles_are_kept(tmp_path):
+    """Un mesa.json de la versión 1 (sin versión ni confirmación) conserva todo y se sigue usando."""
+    old = {
+        "pot": [0.4, 0.4, 0.2, 0.1],
+        "buttons": {"fold": [0.1, 0.8, 0.1, 0.05]},
+        "seats": [{"name": [0, 0, 0.1, 0.05]}],
+    }
+    (tmp_path / "mesa.json").write_text(json.dumps(old), "utf-8")
+    profile = Profile.load(tmp_path / "mesa.json")
+    assert profile.confirmed and profile.version == VERSION and profile.ignore == []
+    assert profile.pot == (0.4, 0.4, 0.2, 0.1) and profile.seats[0].name == (0, 0, 0.1, 0.05)
+
+
+def test_service_confirms_saves_and_reloads(tmp_path):
+    service = Service(folder=tmp_path)
+    with pytest.raises(Exception, match="Falta"):
+        service.confirm_calibration()
+    table = standard_table()
+    reader = _WithProfile(table.reader(), service)
+    reader.interpret(table.img)
+    assert service.status()["calibration"]["ready"]
+    service.confirm_calibration()
+    assert service.profile.confirmed and reader.profile is service.profile
+    again = Service(folder=tmp_path)
+    assert again.profile == service.profile and again.status()["calibration"]["confirmed"]
+    again.recalibrate()
+    assert not again.profile.confirmed and not (tmp_path / "mesa.json").exists()
+
+
+def test_only_a_confirmed_profile_is_used(tmp_path):
+    service = Service(folder=tmp_path)
+    table = standard_table()
+    service.profile = Profile.from_view(_read(table), table.image.size, table.img)
+    assert _WithProfile(table.reader(), service).profile is None
+    service.profile.confirmed = True
+    assert _WithProfile(table.reader(), service).profile is service.profile

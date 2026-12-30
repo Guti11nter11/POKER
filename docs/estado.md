@@ -101,7 +101,29 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   máximo). `--leer` añade `tiempos_ms`. Hay 7 pruebas nuevas (179 en total).
   Al revisar el código: la causa 6 existe, pero se debe a la huella que guarda el motor
   (api.rs `think`, que incluye `raises`). En turno ajeno no se pasan tamaños de subida y en turno propio sí.
-- **Pendiente:** el usuario mide en su PC y envía el resumen; después, pasos 2–9.
+- **Primera medición en el PC del usuario (13 min, sin perfil):** cada lectura completa tarda 1,1 s de media
+  (0,6 s buscando cartas en toda la imagen y 0,5 s buscando textos). Hubo 40 lecturas por minuto: la barra
+  verde del tiempo, debajo del nombre de cada jugador, obliga a releer casi siempre. La espera de la segunda
+  lectura añade 1,4 s. Cada llamada al motor tarda 33 ms. Solo una vez llegó el consejo provisional
+  antes de que el usuario actuara, a los 3,2 s. También dijo que lee mal las fichas y las apuestas de los rivales.
+- **Arreglos sueltos:** una caja de texto pegada al borde paraba el piloto (text.py). «KeyError: legal» paraba el
+  piloto cuando la pantalla decía «te toca» antes que la mano reconstruida. Ahora avisa y espera.
+- **Adelanto del paso 7 (hecho, con permiso del usuario):** se piensa con la primera lectura del turno, sobre una
+  copia del seguidor, y se enseña como provisional («pensando»). «consejo» sigue esperando a la segunda lectura
+  igual, que es cuando se apunta en el seguidor de verdad. También se corrigió la cuenta de un all-in perdido
+  cuando la mano acaba sin ver la acción del héroe (`_earned`).
+- **Paso 2 (hecho, automático en lugar de a mano, por petición del usuario):** `farol/calibration.py`. Cada
+  lectura buena (seguridad ≥ 0,8, dos cartas propias, rivales a la vista) propone un perfil con
+  `Profile.from_view` y se junta con el anterior (`Profile.merge`). Cuando no falta nada (`Profile.missing`),
+  la página enseña la captura con las cajas. Con «Está bien» se guarda en mesa.json, ya confirmado; con
+  «Volver a aprender» se empieza de cero. Solo se lee con un perfil confirmado. El formato pasa a la
+  versión 2 y añade `ignore` (zonas a ignorar), `confirmed` y `version`. Un mesa.json antiguo se carga
+  entero y queda confirmado.
+  Las zonas a ignorar no se pueden detectar bien antes del paso 3: una barra que se encoge cambia cada
+  píxel una sola vez. El paso 3 las aprenderá así: si una región cambia pero su lectura sale igual, esos
+  píxeles se marcan como ruido.
+- **Pendiente:** pasos 3 y 4 (dejar de releer por el reloj y leer solo las regiones), 5 (candado del
+  historial), 6 y 8–9.
 
 ## Prioridades siguientes
 

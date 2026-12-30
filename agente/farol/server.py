@@ -78,6 +78,7 @@ class Server:
                 web.get("/", self._index),
                 web.get("/api/estado", self._state),
                 web.get("/api/captura.jpg", self._frame),
+                web.get("/api/calibracion.jpg", self._calibration),
                 web.get("/api/pantalla.jpg", self._preview),
                 web.get("/api/ws", self._socket),
                 web.post(LINK, self._link),
@@ -112,6 +113,12 @@ class Server:
         data = await asyncio.to_thread(self.service.frame)
         if data is None:
             raise web.HTTPNotFound(text="Aún no hay ninguna captura.")
+        return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    async def _calibration(self, _request: web.Request) -> web.Response:
+        data = await asyncio.to_thread(self.service.calibration_picture)
+        if data is None:
+            raise web.HTTPNotFound(text="Todavía no hay ninguna captura buena de la mesa.")
         return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     async def _preview(self, request: web.Request) -> web.Response:
@@ -185,6 +192,8 @@ class Server:
                 "parar": s.stop,
                 "guardar": s.save_shot,
                 "olvidar": lambda: s.forget(data["what"]),
+                "calibrar_ok": s.confirm_calibration,
+                "calibrar_otra": s.recalibrate,
             }
             if order not in actions:
                 raise ValueError("orden desconocida")

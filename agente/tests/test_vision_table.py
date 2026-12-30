@@ -253,7 +253,8 @@ def test_profile_ignores_rubbish():
     profile = Profile.from_dict(
         {"pot": [0, 0, 5, 5], "hole": "x", "slider": None, "buttons": {"fold": [0.1, 0.1, 0.2, 0.1], "call": 3}}
     )
-    assert profile == Profile(buttons={"fold": (0.1, 0.1, 0.2, 0.1)})
+    # Sin número de versión es un archivo de la versión 1, que se seguía usando: queda confirmado.
+    assert profile == Profile(buttons={"fold": (0.1, 0.1, 0.2, 0.1)}, confirmed=True)
 
 
 def test_profile_boxes_follow_the_window():

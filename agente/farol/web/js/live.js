@@ -16,7 +16,7 @@ const plainScene = { turn: null, pot: 0, message: '', board: [], seats: [{ name:
 export class Live {
   #root; #makeTable; #ui = {}; #table = null; #sheet = null;
   #socket = null; #retry = 0;
-  #status = null; #sources = null; #asked = false; #pilot = null;
+  #status = null; #sources = null; #asked = false; #pilot = null; #calibrated = null;
   #floating = null;
   #style = styleBar();
   #frame = { shown: -1, loading: false };
@@ -77,6 +77,9 @@ export class Live {
       // Si solo ha cambiado la manera de jugar, la barra ya lo enseña: redibujar la soltaría de la mano.
       if (!before || message.running || shape(before) !== shape(message)) this.#draw();
       this.onHistory();
+    } else if (message.type === 'calibracion') {
+      if (this.#status) this.#status.calibration = message.calibration;
+      this.#drawCalibration(message.calibration);
     } else if (message.type === 'fuentes') {
       this.#sources = message;
       if (!this.#status?.running) this.#draw();
@@ -228,6 +231,7 @@ export class Live {
       picture: el('img', { alt: 'Lo que ve Farol ahora mismo' }),
       marks: svg('svg', { 'aria-hidden': 'true' }),
       sight: el('p', { class: 'comentario' }),
+      calibration: el('div', { class: 'papel calibracion' }),
     };
     this.#root.replaceChildren(el('div', { class: 'partida' },
       el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.adviceStatus, ui.order, ui.guide, ui.review, ui.notes, this.#style,
@@ -238,7 +242,10 @@ export class Live {
         el('p', { class: 'parte', role: 'status' }))),
       el('aside', { class: 'cuaderno' }, ui.thinking,
         this.#status.settings.source.kind !== 'conexion' && el('div', { class: 'papel vista-app' }, el('h3', {}, 'Lo que ve'), el('div', { class: 'mirilla' }, ui.picture, ui.marks), ui.sight,
-          el('div', { class: 'pie' }, el('button', { type: 'button', class: 'secundario', onclick: () => this.#send({ do: 'guardar' }) }, 'Guardar captura'))))));
+          el('div', { class: 'pie' }, el('button', { type: 'button', class: 'secundario', onclick: () => this.#send({ do: 'guardar' }) }, 'Guardar captura'))),
+        this.#status.settings.source.kind !== 'conexion' && ui.calibration)));
+    this.#calibrated = null;
+    this.#drawCalibration(this.#status.calibration);
     this.#table = this.#makeTable(ui.table);
     this.#sheet = new Analysis(ui.thinking);
     this.#frame = { shown: -1, loading: false };
@@ -363,6 +370,29 @@ export class Live {
       if (!leaving) store.set('directo.flotante', false);
     });
     if (this.#pilot) this.#drawLive();
+  }
+
+  /** Calibración automática: Farol aprende la mesa solo y la persona solo tiene que dar el visto bueno. */
+  #drawCalibration(c) {
+    const paper = this.#ui?.calibration;
+    if (!paper || !c) return;
+    const shape = JSON.stringify([c.confirmed, c.ready, c.missing]);
+    if (shape === this.#calibrated) return;
+    this.#calibrated = shape;
+    const button = (label, order, main = false) => el('button', { type: 'button', class: main ? 'principal' : 'secundario', onclick: () => this.#send({ do: order }) }, label);
+    const picture = () => el('div', { class: 'mirilla' }, el('img', { alt: 'Captura de la mesa con las zonas que mira Farol', src: `/api/calibracion.jpg?v=${Date.now()}` }));
+    const legend = el('p', { class: 'comentario' }, 'Verde: cartas. Amarillo: textos (bote, nombres, fichas y apuestas). Azul: botones. Morado: repartidor. Rojo: zonas que no mira.');
+    const title = el('h3', {}, 'Calibración de la mesa');
+    if (c.confirmed) {
+      paper.replaceChildren(title, el('p', {}, 'Mesa calibrada: Farol mira solo las zonas aprendidas.'),
+        el('div', { class: 'pie' }, button('Volver a calibrar', 'calibrar_otra')));
+    } else if (c.ready) {
+      paper.replaceChildren(title, el('p', {}, 'Farol ya sabe dónde está cada cosa. Mira si las cajas caen en su sitio:'), picture(), legend,
+        el('div', { class: 'pie' }, button('Volver a aprender', 'calibrar_otra'), button('Está bien', 'calibrar_ok', true)));
+    } else {
+      const missing = c.missing.length ? `Falta ver: ${c.missing.join(', ')}.` : 'Esperando una mano en la que se vea bien la mesa.';
+      paper.replaceChildren(title, el('p', {}, 'Aprendiendo tu mesa. Juega con normalidad: no tienes que hacer nada.'), el('p', { class: 'comentario' }, missing));
+    }
   }
 
   /** La captura se pide solo cuando ha terminado de llegar la anterior. */

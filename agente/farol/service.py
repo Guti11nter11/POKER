@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from .brain import Brain, BrainError
+from .calibration import Calibrator, draw_boxes
 from .link import Link, LinkError, clean_origin
 from .pilot import Options, Pilot
 from .screen import SourceError, android_devices, monitors, open_source
@@ -90,6 +91,7 @@ class Service:
         self.settings = clean_settings(self._settings.data)
         self._profile_path = self.folder / "mesa.json"
         self.profile = self._load_profile()
+        self.calibrator = Calibrator()
         self.rivals = Rivals(self.folder / "rivales.json")
         self._history = JsonFile(self.folder / "historial.json", {"hands": []})
         self._lock = threading.RLock()
@@ -107,6 +109,7 @@ class Service:
             "running": pilot is not None,
             "settings": self.settings,
             "learned": bool(self.profile.buttons),
+            "calibration": self.calibrator.state(self.profile),
             "rivals": self.rivals.all(),
             "history": self._history.data["hands"],
             "pilot": pilot.snapshot() if pilot else None,
@@ -201,9 +204,49 @@ class Service:
             elif what == "mesa":
                 self.profile = Profile()
                 self._profile_path.unlink(missing_ok=True)
+                self.calibrator.reset()
                 if self.pilot:
                     self._apply(self.pilot)
         self.notify(self.status())
+
+    # --- Calibración ------------------------------------------------------------------------------
+
+    def confirm_calibration(self) -> None:
+        """La persona da por buenas las zonas aprendidas: se guardan y desde ya se lee con ellas."""
+        with self._lock:
+            proposal = self.calibrator.proposal()
+            if proposal is None:
+                missing = ", ".join(self.calibrator.state(self.profile)["missing"]) or "jugar alguna mano"
+                raise SourceError(f"Todavía no está aprendida la mesa. Falta: {missing}.")
+            proposal.save(self._profile_path)
+            self.profile = proposal
+        self._calibration_changed()
+        self.notify(self.status())
+
+    def recalibrate(self) -> None:
+        """Olvida las zonas y vuelve a aprenderlas desde cero."""
+        with self._lock:
+            self.calibrator.reset()
+            if self.profile.confirmed:
+                self.profile = Profile()
+                self._profile_path.unlink(missing_ok=True)
+        self._calibration_changed()
+        self.notify(self.status())
+
+    def calibration_picture(self) -> bytes | None:
+        """La captura con las cajas: las guardadas sobre lo que se ve ahora, o las que se están aprendiendo."""
+        pilot = self.pilot
+        if self.profile.confirmed:
+            frame = getattr(pilot, "frame", None)
+            return draw_boxes(frame, self.profile) if frame is not None else None
+        return self.calibrator.picture_with_boxes()
+
+    def _learn(self, img: np.ndarray, view: Any) -> None:
+        if self.calibrator.offer(img, view):
+            self._calibration_changed()
+
+    def _calibration_changed(self) -> None:
+        self.notify({"type": "calibracion", "calibration": self.calibrator.state(self.profile)})
 
     # --- Por dentro -------------------------------------------------------------------------------
 
@@ -278,8 +321,15 @@ class _WithProfile:
         self._reader, self._service = reader, service
 
     @property
-    def profile(self) -> Profile:
-        return self._service.profile
+    def profile(self) -> Profile | None:
+        """El perfil con el que se lee: solo si la persona lo ha confirmado."""
+        profile = self._service.profile
+        return profile if profile.confirmed else None
 
     def interpret(self, img: np.ndarray):
-        return self._reader.interpret(img, self._service.profile)
+        profile = self.profile
+        view = self._reader.interpret(img, profile)
+        if profile is None:
+            # Mientras no hay mesa confirmada, cada lectura buena enseña dónde está cada cosa.
+            self._service._learn(img, view)
+        return view
