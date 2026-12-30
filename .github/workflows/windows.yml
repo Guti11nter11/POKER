@@ -7,9 +7,9 @@ permissions:
 jobs:
   instalar:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Copiar a una carpeta con espacios y acentos
         shell: pwsh
         run: |
@@ -20,7 +20,8 @@ jobs:
       - name: Abrir INICIAR.bat y esperar a que Farol conteste
         shell: pwsh
         run: |
-          $p = Start-Process cmd -ArgumentList '/c', 'INICIAR.bat --sin-navegador' -WorkingDirectory $env:CARPETA -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Set-Content nada.txt ''
+          $p = Start-Process cmd -ArgumentList '/c', 'INICIAR.bat --sin-navegador' -WorkingDirectory $env:CARPETA -PassThru -RedirectStandardInput nada.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
           $ok = $false
           foreach ($i in 1..150) {
             try { $r = Invoke-RestMethod http://127.0.0.1:8787/api/estado; $ok = $true; break } catch { Start-Sleep 2 }

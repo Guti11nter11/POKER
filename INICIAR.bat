@@ -12,7 +12,6 @@ if not exist "agente\pyproject.toml" (
 )
 
 rem Todo se guarda en esta carpeta: para desinstalar Farol basta con borrarla.
-set "UV_UNMANAGED_INSTALL=%~dp0programa"
 set "UV_PYTHON_INSTALL_DIR=%~dp0programa\python"
 set "UV_CACHE_DIR=%~dp0programa\cache"
 set "UV_PROJECT_ENVIRONMENT=%~dp0programa\entorno"
@@ -25,7 +24,10 @@ if not exist "%UV%" (
   echo  Preparando Farol. Solo pasa la primera vez y tarda unos minutos.
   echo  Hace falta internet. No cierres esta ventana.
   echo.
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://astral.sh/uv/install.ps1 | iex"
+  if not exist programa mkdir programa
+  curl.exe -fsSL --retry 3 -o programa\uv.zip https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip
+  if not errorlevel 1 tar.exe -xf programa\uv.zip -C programa
+  del /q programa\uv.zip 2>nul
 )
 if not exist "%UV%" (
   echo.
