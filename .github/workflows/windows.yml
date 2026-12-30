@@ -17,7 +17,7 @@ jobs:
           New-Item -ItemType Directory $d | Out-Null
           Copy-Item INICIAR.bat, agente $d -Recurse
           "CARPETA=$d" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Abrir INICIAR.bat y esperar a que Farol conteste
+      - name: Abrir INICIAR.bat, dos veces
         shell: pwsh
         run: |
           Set-Content nada.txt ''
@@ -30,11 +30,12 @@ jobs:
           Get-Content out.txt, err.txt
           if (-not $ok) { throw "Farol no ha arrancado" }
           "Contesta tras $($i * 2) s: $($r | ConvertTo-Json -Compress)"
-      - name: Abrirlo otra vez no arranca un segundo Farol
-        shell: cmd
-        run: |
-          cd /d "%CARPETA%"
-          call INICIAR.bat --sin-navegador
+          # Abrirlo otra vez no arranca un segundo Farol: avisa y termina.
+          $q = Start-Process cmd -ArgumentList '/c', 'INICIAR.bat --sin-navegador' -WorkingDirectory $env:CARPETA -PassThru -RedirectStandardInput nada.txt -RedirectStandardOutput out2.txt
+          $ended = $q.WaitForExit(30000)
+          Get-Content out2.txt
+          if (-not $ended -or -not (Select-String -Quiet 'ya estaba abierto' out2.txt)) { throw "Se ha abierto dos veces" }
+          taskkill /t /f /pid $p.Id
       - name: Pruebas del programa
         shell: pwsh
         run: |
