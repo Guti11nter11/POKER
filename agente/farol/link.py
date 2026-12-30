@@ -7,6 +7,8 @@ la mesa tiene que enseñar a todos quién juega con ayuda, y solo se aceptan las
 
 from __future__ import annotations
 
+import math
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -68,8 +70,16 @@ def read_hand(data: Any) -> dict:
     if not isinstance(cards, list) or len(cards) != 2:
         raise LinkError("Faltan las dos cartas del jugador «hero», por ejemplo [\"As\", \"Kd\"].")
     actions = data.get("actions", [])
-    if not isinstance(actions, list) or not all(isinstance(a, str) and a[:1] and a[0] in ACTIONS for a in actions):
-        raise LinkError("«actions» es una lista con «f», «x», «c» o «r» y la cantidad, por ejemplo «r40».")
+
+    def valid_action(action: Any) -> bool:
+        if action in ("f", "x", "c"):
+            return True
+        if not isinstance(action, str) or not re.fullmatch(r"r(?:\d+(?:\.\d+)?|\.\d+)", action):
+            return False
+        return math.isfinite(float(action[1:])) and float(action[1:]) > 0
+
+    if not isinstance(actions, list) or not all(valid_action(a) for a in actions):
+        raise LinkError("«actions» solo admite «f», «x», «c» o una subida positiva como «r40».")
     if not isinstance(data.get("board", []), list):
         raise LinkError("«board» es la lista de cartas del centro.")
     turned = [
@@ -142,7 +152,7 @@ class Link:
         except BrainError as e:
             raise LinkError(f"La mano no cuadra: {e}.") from e
         result = data.get("result")
-        if result is not None and (isinstance(result, bool) or not isinstance(result, (int, float))):
+        if result is not None and (isinstance(result, bool) or not isinstance(result, (int, float)) or not math.isfinite(result)):
             raise LinkError("«result» son las fichas que el jugador gana o pierde en la mano: un número.")
         with self._lock:
             old, same = self._hand, self._id == data["id"]
