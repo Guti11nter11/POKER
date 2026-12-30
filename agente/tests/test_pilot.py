@@ -87,13 +87,40 @@ def test_advises_whole_hands(brain, tmp_path, players):
     assert pilot.state["result"] == pytest.approx((chips() - before) / app.bb, abs=0.1)
 
 
+def test_counts_a_multiway_all_in_rebuy(brain, tmp_path, monkeypatch):
+    pilot, _source, _told, _hands = make(brain, tmp_path, players=6)
+    pilot._buy_in = 2000
+    pilot.follower.closed = {
+        "players": [
+            {"name": "Tú", "stack": 2000},
+            {"name": "Ana", "stack": 800},
+            {"name": "Luis", "stack": 1000},
+            {"name": "Marta", "stack": 900},
+        ]
+    }
+    monkeypatch.setattr(
+        brain,
+        "view",
+        lambda _hand: {
+            "players": [
+                {"folded": False, "stack": 0, "paid": 2000},
+                {"folded": False, "stack": 0, "paid": 800},
+                {"folded": False, "stack": 0, "paid": 1000},
+                {"folded": False, "stack": 0, "paid": 200},
+            ]
+        },
+    )
+    # Ningún rival tenía 2.000 fichas por sí solo, pero entre todos cubrieron el all-in.
+    assert pilot._earned(before=2000, now=2000) == -2000
+
+
 def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
     # La estabilidad estadística depende del azar; aquí fijamos el umbral para probar
     # de forma determinista las actualizaciones progresivas del piloto.
     monkeypatch.setattr(pilot_module, "settled", lambda result: result["samples"] >= 12_000)
     brain.warm_up()
     pilot, _source, told, _ = make(brain, tmp_path, seed=31, think=60)
-    # Con 4.000 manos por tanda, deben verse dos estados provisionales antes del final.
+    # Cada llamada suma 1.000 simulaciones; pueden entrar varias dentro del tramo cooperativo de 25 ms.
     for _ in range(4):
         pilot.tick()
         live = [s for s in told if s["phase"] == "pensando"]
@@ -102,6 +129,8 @@ def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
     counts = [s["analysis"]["samples"] for s in live]
     # Cada tanda se suma a la anterior y la jugada solo se da por buena al final.
     assert len(counts) >= 2 and counts == sorted(set(counts)) and all(s["busy"] for s in live)
+    assert counts[0] >= pilot_module.SAMPLES_PER_TICK
+    assert all(s["analysis"]["action"] for s in live), "debe existir una primera acción mientras se afina"
     pilot.options.think = 0.001
     while told[-1]["phase"] != "consejo":
         pilot.tick()

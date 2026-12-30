@@ -8,8 +8,8 @@ import { $, el, icon, openDialog, parseNumber, store, svg } from './util.js';
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
 /** Momentos en los que hace falta que la persona mire. */
 const ALARM = ['duda', 'ciego'];
-/** Momentos en los que la jugada de Farol ya está decidida. */
-const DECIDED = ['consejo'];
+/** Estados en los que hay una acción estimada: provisional mientras piensa o estable al terminar. */
+const ADVICE_PHASES = ['pensando', 'consejo'];
 
 const plainScene = { turn: null, pot: 0, message: '', board: [], seats: [{ name: 'Tú', stack: 0, bet: 0, cards: [null, null] }] };
 
@@ -181,8 +181,8 @@ export class Live {
     if (problem) return el('p', { class: 'parte malo' }, problem);
     const chosen = source.region
       ? `Zona elegida: ${Math.round(source.region[2] * 100)} % de ancho por ${Math.round(source.region[3] * 100)} % de alto.`
-      : 'Ahora mira la pantalla entera. Va mejor si le señalas la ventana de la partida.';
-    const button = el('button', { type: 'button', class: 'secundario', onclick: () => this.#chooseRegion(source, change, button) }, source.region ? 'Cambiar la zona' : 'Señalar la ventana');
+      : 'Ahora mira la pantalla entera. Va mejor si recortas la zona donde se juega.';
+    const button = el('button', { type: 'button', class: 'secundario', onclick: () => this.#chooseRegion(source, change, button) }, source.region ? 'Cambiar la zona' : 'Seleccionar zona de la mesa');
     return el('div', { class: 'bloque' },
       monitors.length > 1 && el('label', { class: 'campo' }, el('span', {}, 'Pantalla'),
         el('select', { onchange: (e) => change({ monitor: Number(e.target.value), region: null }) },
@@ -253,7 +253,7 @@ export class Live {
     const ui = this.#ui;
     const { analysis } = p;
     this.#root.classList.add('encendido');
-    const hasAdvice = Boolean(analysis?.action && DECIDED.includes(p.phase));
+    const hasAdvice = Boolean(analysis?.action && ADVICE_PHASES.includes(p.phase));
     const stable = Boolean(analysis?.settled);
     const provisional = hasAdvice && (p.busy || !stable);
     const order = hasAdvice ? analysis.label : '';
@@ -337,7 +337,7 @@ export class Live {
       close: () => { leaving = true; pip.close(); },
       update: (p, text, verdict) => {
         page.body.classList.add('encendido');
-        const hasAdvice = Boolean(text && p.phase === 'consejo');
+        const hasAdvice = Boolean(text && ADVICE_PHASES.includes(p.phase));
         adviceStatus.hidden = !hasAdvice;
         const stable = Boolean(p.analysis?.settled);
         const provisional = hasAdvice && (p.busy || !stable);
@@ -383,7 +383,7 @@ export class Live {
       return [svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, class: b.kind }), label];
     }));
     const cards = p.seen.filter((b) => b.kind === 'carta' && b.text !== '??').length;
-    sight.textContent = cards ? `Seguridad de la lectura: ${Math.round(p.confidence * 100)} %.` : 'No veo cartas boca arriba.';
+    sight.textContent = cards ? `Puntuación interna de lectura: ${Math.round(p.confidence * 100)} %. No es un porcentaje de aciertos medido.` : 'No veo cartas boca arriba.';
   }
 
   /** Un aviso sonoro corto, porque la persona estará mirando la app y no esta página. */

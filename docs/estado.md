@@ -1,151 +1,105 @@
-# Estado del proyecto
+# Estado del proyecto Farol
 
-## Qué quiere el usuario
+## Objetivo confirmado
 
-- Un agente que juegue por él al Texas Hold'em en la app que usa con sus amigos, en el ordenador «sí o sí».
-  No sabe cómo se llama la app. No quiere una página para jugar con sus amigos.
-- **Solo recomendaciones** (30-12: pidió quitar el modo automático; está quitado del todo). Él juega en una
-  pantalla y en la otra ve qué haría Farol y si lo que ha hecho estaba bien. Quiere aprender mientras juega.
-- Una página nuestra con el análisis en directo y un botón **«Ya estoy sentado»**.
-- **Nuevo: una barra para elegir su manera de jugar.** De serie, «Estándar», que tiene que ser la perfecta.
-  Según cómo se sienta ese día, más riesgo o más seguridad, y las opciones extra que convengan.
-- Extra: juegos contra la máquina para cuando se aburra.
-- Leer todos los libros e investigaciones legales que se pueda para mejorar el cerebro.
-- Está fuera de casa. Al volver mandará 2 o 3 capturas de la app (su turno con los botones, y con cartas en
-  el centro). No hace falta esperarlas.
+Farol es un asistente de escritorio para la aplicación privada de póker creada por un amigo del usuario. **Solo recomienda**: el usuario realiza todas las acciones y Farol no automatiza clics ni juega por él. Los participantes conocen y aceptan su uso.
 
-## Prueba visual en Windows: incidencias comunicadas por el usuario (30-12-2026)
+La vía activa es el lector visual local de la aplicación privada (screen.py + vision/table.py), porque el amigo no puede integrar ahora el envío de la mano. La conexión estructurada POST /api/mesa queda disponible como alternativa futura. No se debe extrapolar esta configuración a otras salas o aplicaciones.
 
-En la primera prueba con la aplicación privada de escritorio, el usuario comunica:
+La auditoría del código y de las pruebas **no requiere que el usuario suba capturas**. Las capturas solo son necesarias para validar el reconocimiento, la calibración y el rendimiento en la aplicación privada real. Existe un modo local para leer una captura y mostrar el resultado en texto:
+INICIAR.bat --leer "C:/ruta/a/mesa.png".
+El usuario puede copiar y compartir el JSON que imprime, sin adjuntar la imagen.
+
+## Incidencias comunicadas por el usuario
+
+En la primera prueba visual en Windows comunicó que:
 - La lectura visual falla algunas veces.
 - El análisis tarda demasiado.
-- La recomendación puede aparecer después de que el usuario ya haya pulsado una acción.
-- No está claro que las regiones y la lectura estén calibradas para esa mesa.
+- La recomendación puede aparecer después de que ya haya pulsado una acción.
+- No está claro que las regiones estén calibradas para esa mesa.
 
-Inspección inicial del código:
-- `pilot.py`: exige dos lecturas consecutivas con la misma clave antes de aceptar el turno; `MIN_CONFIDENCE = 0.8`; `PATIENCE = 2.0` s; `THINK = 2.0` s. El consejo final solo se publica al completar la simulación o alcanzar el límite.
-- `TableReader`: cuando no dispone de un perfil completo de la mesa, busca las cartas por toda la imagen seleccionada mediante una pirámide de escalas y vuelve a interpretar cada imagen que cambia.
-- `Profile.from_view()` existe, pero aún hay que verificar que la interfaz de la versión actual realmente cree y guarde un perfil útil en `%APPDATA%\\Farol\\mesa.json`; `learned` depende de que haya botones guardados en ese perfil.
-- El valor de confianza mostrado es una puntuación interna; todavía no está calibrado como probabilidad real de acierto para la aplicación privada.
-- Las pruebas visuales disponibles usan mesas sintéticas. Falta validarlas con capturas reales de la app privada.
+Estas incidencias siguen siendo relevantes para la validación real; no se deben dar por resueltas solo porque pasen los tests sintéticos.
 
-Siguiente trabajo:
-1. Obtener capturas de prueba de la app privada: turno del héroe con botones, turno de rivales, flop/turn/river y cambios de apuesta; usar fichas ficticias o tapar nombres si hace falta.
-2. Verificar y completar el flujo de calibración/perfil para cartas, bote, stacks, apuestas, asientos y botones.
-3. Medir por separado tiempo de captura, OCR, detección de cartas, reconstrucción de acciones y simulación.
-4. Reducir el coste de lectura repetida aprovechando regiones conocidas/perfil y evitando reprocesar elementos estables.
-5. Mostrar explícitamente estados provisionales y no presentar una recomendación como final hasta que la lectura y la situación estén validadas.
-6. Repetir pruebas en Windows con distintas resoluciones y escalas. No reducir umbrales de confianza ni tiempos de análisis sin comparar antes la precisión.
+## Auditoría integral del código y correcciones aplicadas
 
-## Revisión de velocidad y claridad de la conexión (30-12-2026)
+Trabajo realizado sobre la rama farol/visual-provisional, separada de farol/mejoras-rapidez-interfaz:
 
-El usuario comunicó una medición propia en una partida simulada de 17 turnos: primer consejo en torno a 0,03 s y el más lento en torno a 0,14 s; en 15 turnos la primera decisión coincidió con la final y en 2 cambió al afinarse. Son cifras comunicadas por el usuario para una simulación; no son todavía una medición independiente en la aplicación privada real.
+### Interfaz y tiempo de recomendación
 
-Inspección y cambios en la rama `farol/mejoras-rapidez-interfaz`:
-- La conexión estructurada (`POST /api/mesa`) evita captura, OCR y detección de cartas. Debe ser la vía preferida si la aplicación amiga puede enviar el estado de la mano.
-- `Link` y `Pilot` comparten el mismo `Brain`, cuyas llamadas se serializan con un `Lock`. La conexión utilizaba tandas de hasta 120 ms (constante compartida `SLICE`). Se ha separado `LINK_SLICE = 0.025` para que la conexión ceda el motor con más frecuencia al recibir nuevos estados. No es un límite duro de latencia: cada llamada individual al motor sigue siendo no interrumpible.
-- El consejo se muestra desde la primera tanda como estimación provisional. La interfaz distingue entre «afinando», «recomendación estable» y «mejor estimación con incertidumbre». No se debe presentar el límite de tiempo como certeza.
-- La voz solo anuncia una recomendación cuando el motor indica `settled`.
-- La tabla de opciones marca explícitamente la fila «Recomendada».
-- No se han reducido las simulaciones por tanda, los umbrales de confianza visual ni se ha cambiado la estrategia del motor.
+- La aplicación visual publicaba la primera acción provisional con phase="pensando", pero la interfaz principal y la ventana flotante solo mostraban phase="consejo". Ahora ambas muestran la acción desde la primera estimación y la identifican expresamente como provisional.
+- La voz sigue reservada a los resultados que el motor marca como estables. Alcanzar el límite de tiempo no convierte automáticamente una estimación incierta en estable.
+- El piloto visual añade 1.000 simulaciones acumulables por llamada y vuelve a comprobar la pantalla después de un tramo cooperativo de 25 ms. No es un plazo duro: una llamada individual de WebAssembly no se puede interrumpir. Las tandas siguen usando el mismo acumulado Tally.
+- Se mantienen los controles conservadores: confianza interna mínima de 0,8, dos lecturas consecutivas coherentes, paciencia de hasta 2 segundos ante dudas y el criterio de estabilidad del motor. El 0,8 es una puntuación interna, no una probabilidad real de acierto.
+- La vista de captura ya aclara que esa cifra es una «puntuación interna de lectura», no un porcentaje de aciertos medido.
+- El selector de pantalla se ha corregido para decir que recorta una zona del monitor; no enumera ni captura una ventana real del sistema operativo.
 
-Validación pendiente:
-1. Ejecutar y completar GitHub Actions en Windows con la última revisión de esta rama. Una primera ejecución detectó una prueba visual dependiente de la velocidad del runner; se ha cambiado a esperar de forma acotada las actualizaciones. Otra ejecución detectó una carrera durante la limpieza de procesos, ahora tratada como limpieza no fatal.
-2. Probar con la aplicación privada real y participantes informados: medir desde cada cambio de estado hasta la primera estimación y hasta `settled`; registrar mediana, percentil 95 y casos en los que cambia la acción.
-3. Confirmar que el programador de la página envía la mano completa y en orden, espera cada envío, solo incluye las cartas del héroe y mantiene visible el aviso a todos.
-4. Si el primer consejo provisional cambia con frecuencia, revisar el tamaño inicial de muestra y la estabilidad estadística; no ocultar la incertidumbre para aparentar rapidez.
-5. Revisar la interfaz en monitor normal y ventana flotante: acción grande, estado de estabilidad, razones y comparativa de EV legibles sin tapar la mesa.
+### Errores encontrados y corregidos
 
-## Hecho
+- **Contrato de conexión:** antes bastaba con que una acción empezara por f, x, c o r; así podían colarse textos como "fold" o "foobar" y ser interpretados como una acción distinta. Ahora solo se permiten f, x, c o una subida positiva como r40. También se rechazan resultados no finitos (NaN e infinito). Hay pruebas de entradas válidas e inválidas.
+- **Contabilización de all-in multiway:** el cálculo de una recompra miraba si un rival individual tenía suficientes fichas para cubrir el all-in. En un bote con varios rivales más cortos, sus aportaciones conjuntas pueden cubrirlo. Ahora se comprueba la aportación total de los rivales y hay una prueba específica para ese caso.
+- **Descripción del programa:** se ha corregido la descripción del paquete y del comando para que diga que Farol recomienda; no que juega por el usuario.
 
-- Motor completo, plan entrenado (150 vueltas) e instalado. 35 + 13 pruebas pasan.
-- Fuerza medida a 100 ciegas: plan solo +80 ± 8 bb/100; Farol completo contra una mesa de aficionados
-  simulados +281 ± 43 bb/100 en 12.000 manos. Son bots nuestros, no personas.
-- Operación `think` del motor: con `more` suma simulaciones a la misma situación; también analiza cuando no
-  es el turno del héroe.
-- Piloto: simula sin parar y manda `analysis` y `busy` a la página, también entre turnos.
-- Página rehecha en cuatro secciones: `#directo`, `#jugar` (mesa libre, duelo, torneo), `#mano`, `#marcador`.
-- Redes que leen cartas entrenadas, calibradas y exportadas (`cartas.onnx`, `cartas_buscar.onnx`).
+### Motor, estrategia y conexiones
 
-## A medias o sin comprobar
+- El motor Rust implementa reglas, evaluación de manos, rangos de rivales, simulación de opciones, aprendizaje de perfiles y cálculo de valor esperado.
+- La corrección model::Oversize aborda subidas/all-in fuera de los tamaños vistos durante el entrenamiento. Tiene pruebas específicas para evitar empujar 100 ciegas sin motivo, endurecer las respuestas de los rivales al crecer las pilas y tratar apuestas gigantes postflop. Esto ya no debe figurar como defecto sin resolver, aunque conviene ampliar escenarios.
+- La barra «Mi manera de jugar» y el ajuste de riesgo/faroles/manos/perfil de amigos ya están implementados. El motor conserva estadísticas de varianza por opción; no es una tarea pendiente de interfaz.
+- La conexión estructurada local limita el acceso a la página indicada, exige help_shown: true y rechaza cartas de otros jugadores. El servidor escucha en localhost. Está probada con la página de demostración, no con la aplicación privada real.
+- La lógica de juego no automatiza botones ni clics. La persona decide y actúa.
 
-- **La página nueva no se ha abierto todavía en el navegador**: puede tener fallos. Archivos cambiados:
-  `analysis.js`, `live.js`, `practice.js`, `advisor.js`, `mode.js`, `app.js`, `index.html`, `farol.css`.
-- `test_pilot.py::test_plays_hands_by_itself` falla en los dos casos por una mano sin contar: en las dos
-  vueltas finales el piloto ya juega la mano siguiente. Parece cosa de la prueba; hay que confirmarlo.
-- La visión la escribió un ayudante que se cortó. Falta leerla con calma, pasar `test_vision_*.py` con los
-  modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
-- `follower.acted` cambia la mano que ya se ha mandado a la página: conviene enviar una copia.
-- `__main__.py` abre `#piloto`; ahora la sección es `#directo`.
-- No se ha probado en el Windows real del usuario ni con la aplicación privada de su amigo. La rama ya incluye `.github/workflows/windows.yml`, que hace una comprobación automatizada en Windows, pero eso no sustituye la prueba con su mesa real.
+## Validación automatizada más reciente
 
-## Decisión sobre la parte en directo
+Los resultados confirmados en GitHub Actions son:
+- **Windows, commit 50a33b8: 170 pruebas aprobadas, 2 omitidas, 0 fallos**, en 10,62 segundos. Incluye la nueva prueba de recompra multiway, el contrato de conexión, las pruebas del piloto y la visión sintética.
+- También se comprobó el arranque de INICIAR.bat en Windows Server 2025 desde una carpeta con espacios y acentos; el servidor respondió en localhost y una segunda apertura no creó otra instancia.
+- **Rust, commit d61f790: 36 pruebas unitarias y 20 de API aprobadas**. La CI ampliada prueba todos los paquetes del espacio de trabajo y compila en modo release el WebAssembly que usan Python y el navegador.
+- Las 2 pruebas omitidas en Windows son auxiliares de Android que el test salta en ese sistema; no son fallos.
 
-El usuario confirma que la aplicación objetivo es una aplicación privada de escritorio creada por su amigo
-para partidas entre amigos; los participantes saben y aceptan que Farol se utilice. La identificación anterior
-como mesa SNAP de 888poker, con dinero real y desconocidos, fue un error y no debe usarse como premisa ni como
-bloqueo del proyecto.
+Estas pruebas demuestran que los módulos probados se comportan como esperan sus pruebas. No prueban el reconocimiento de la mesa concreta ni garantizan que la estrategia sea ganadora contra personas.
 
-Objetivo: probar Farol con esa aplicación privada. La vía preferida sigue siendo la conexión explícita
-`POST /api/mesa` (`docs/conexion.md`). Si el amigo no puede integrar el envío, se evaluará el lector visual
-local ya existente (`screen.py` + `vision/table.py`) sobre capturas de esa aplicación. No automatizar clics
-ni jugar por el usuario: Farol solo recomienda. Mantener el aviso visible para todos (`help_shown: true`) y
-enviar únicamente las cartas del héroe. Antes de ajustar la detección, pedir capturas de la aplicación real
-(su turno, apuestas y cartas comunitarias) y validarlas. No extrapolar esta configuración a otras salas o
-aplicaciones de póker.
+## Riesgos y trabajo que sigue pendiente
 
-Hechos de POKER 2: 1 (todo dentro), 2 (página en el navegador) y 3 (barra de manera de jugar; altibajos por
-mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atrevido).
+### 1. Reconocimiento y calibración visual — prioridad máxima
 
-## Pendiente, en orden
+- TableReader.read() vuelve a ejecutar la detección de texto sobre toda la zona recortada cada vez que cambia la imagen, incluso cuando existe un perfil. La caché evita parte del reconocimiento repetido de líneas, pero no evita la detección global.
+- Si no hay un perfil completo, CardReader.scan(img) busca cartas por toda la imagen mediante una pirámide de escalas. Con perfil, puede leer regiones concretas y reutilizar la caché.
+- Profile.from_view(), Profile.save/load y la carga de %APPDATA%/Farol/mesa.json existen, pero no se ha encontrado un flujo claro en la interfaz para revisar, confirmar y guardar ese perfil. El indicador learned solo comprueba si el perfil tiene botones guardados.
+- Las redes se entrenan y evalúan con escenas y mesas sintéticas; la calibración de cartas usa barajas separadas, lo cual es una buena prueba interna, pero no valida el tema visual, tamaños, animaciones ni rótulos de la aplicación privada.
+- Hace falta un proceso guiado para confirmar regiones de cartas, bote, stacks, apuestas, asientos y botones. No se deben inventar coordenadas ni reducir umbrales sin evidencia.
 
-### POKER 2
+### 2. Cantidades y opciones de apuesta
 
-1. **El todo dentro está mal valorado (grave en automático).** Si la app solo ofrece subida mínima y todo
-   dentro, con 100 ciegas Farol va con todo con AQ o TT y cree ganar +22 a +26 bb. Se reproduce con
-   `think(hand, raises=[40, 2000])`. Con tamaños libres no pasa. Causa probable: `ctx::options` no ofrece
-   ese todo dentro al entrenar (más de 28 ciegas al abrir, 45 ante subida), así que en `model::respond` los
-   rivales contestan como a una subida normal y pagan de más. Arreglo: ante apuestas mucho mayores que las
-   entrenadas, que paguen según el precio y su mano (orientativo: 5 % de las manos con 100 ciegas, 15-20 %
-   con 20, 30-35 % con 10, algo más los aficionados), o entrenar esas situaciones. Mirar también las
-   apuestas enormes después del flop. Añadir pruebas.
-2. **Página en el navegador**: abrir las cuatro secciones a 360, 820 y 1280 px, y corregir.
-3. **Barra «Mi manera de jugar»**, visible en directo, en jugar y a mano, y cambiable a media mano:
-   - Riesgo en cinco posiciones: muy seguro, seguro, **estándar**, atrevido, muy atrevido. En el motor,
-     valor = ganancia media − a · varianza / 2, con a = 0 en estándar; hay que guardar la suma de cuadrados
-     de cada opción en `Tally`. Con un tope a lo que puede costar frente a la mejor jugada, para que
-     «atrevido» no sea «tonto».
-   - Ajustes finos: faroles (menos, los justos, más), manos que juega (pocas, las justas, muchas) y cómo son
-     sus amigos (normales, lo pagan todo, serios, locos), que cambia el perfil inicial de los rivales.
-   - Enseñar siempre lo estándar al lado y cuánto se renuncia: «Tranquilo: cedes 0,3 ciegas de media».
-   - En estándar el resultado debe ser idéntico al actual. Medir cada posición: ganancia y altibajos.
-4. **`farol/windows.py`**: lista de ventanas (Windows con ctypes, macOS con Quartz, Linux con python-xlib).
-   Fuentes `auto` y `ventana` en `service.py`, que hoy solo admite `pantalla` y `android` aunque la página ya
-   ofrece las cuatro. En `auto`, probar el lector en cada ventana y quedarse con la que tenga mesa; si no
-   aparece en 6 segundos, mandar `windows` en el estado del piloto para que elija el usuario. No clicar si
-   otra ventana tapa el punto.
+- El lector OCR intenta interpretar cantidades, nombres y botones, y el seguidor reconstruye acciones, apuestas, ciegas y bote. Una cantidad mal leída puede cambiar el precio de pagar y, por tanto, la recomendación.
+- El piloto visual actualmente trata la presencia de botones de apuesta/subida como señal de que se puede elegir un tamaño libre (raises=None). Si la aplicación privada solo permite tamaños prefijados, debe comprobarse que Farol no recomiende una cantidad que no esté disponible. La integración con el selector de cantidades y sus límites aún requiere validación.
+- El seguidor puede inferir acciones no vistas y ciegas cuando faltan datos. Usa niveles de duda y se abstiene si la reconstrucción no cuadra, pero hay que medir esto con las apuestas y rótulos reales de esa aplicación.
 
-### POKER 3
+### 3. Estrategia y experiencia de uso
 
-**Mesa privada propia: no quiere crear otra**, porque juega en la aplicación de escritorio que hizo su amigo.
-Sí quiere probar una lectura visual local de esa aplicación privada si el amigo no puede integrar el envío.
-Todos los participantes conocen y aceptan el uso de Farol. Sigue en pie la decisión de probar primero la
-conexión documentada y, como alternativa, la visión local restringida a esa aplicación.
+- Las métricas de rendimiento que aparecen en la documentación proceden de bots simulados, no de jugadores humanos. No son una promesa de ganancias ni una certificación de la estrategia.
+- El criterio settled del motor se basa en que solo quede una opción activa o se alcance el máximo de simulaciones. Es un criterio práctico de parada, no una garantía matemática de que la mejor acción sea correcta.
+- La interfaz nueva no se ha revisado manualmente en un navegador con distintos tamaños (360, 820 y 1280 px). La CI de Windows arranca el servidor y ejecuta pytest, pero no realiza una inspección visual de la página.
+- No se ha medido captura, OCR, detección de cartas, reconstrucción, simulación y renderizado por separado en el PC del usuario.
 
-**Hecho: conexión con la página del amigo** (`link.py`, `POST /api/mesa`, instrucciones en `docs/conexion.md`). La
-página manda la mano; exige `help_shown: true` (todos ven que juega con ayuda) y rechaza cartas ajenas. La sección
-«En directo» aconseja y comenta la última jugada. Probado con `herramientas/pagina_amigo.py`, no con la página
-real. Falta que el amigo la conecte y **el paso 6, para que el usuario pueda abrir el programa en su ordenador**.
+### 4. Instalación, dependencias y mantenimiento
 
-5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
-   (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).
-6. Entrega: `README.md` y `INICIAR.bat` ya existen, y `.github/workflows/windows.yml` comprueba el arranque
-   y las pruebas en un runner de Windows. Falta verificar la instalación en el Windows real del usuario,
-   comprobar un ZIP completo de entrega y decidir si hacen falta lanzadores y pruebas para macOS. La rama
-   `main` está vacía: el trabajo actual está en `claude/amazing-edison-xtceeu`.
+- README.md e INICIAR.bat existen y el arranque se comprueba en Windows.
+- La instalación inicial necesita internet y descarga la versión más reciente de uv; las dependencias Python declaran versiones mínimas y aún no están completamente fijadas con un lock reproducible. Conviene fijar versión y verificar integridad del instalador de uv, y generar un lock de dependencias.
+- La CI Rust compila el WebAssembly, pero todavía no compara automáticamente el binario generado con agente/farol/modelos/farol.wasm. El historial muestra que el Wasm se actualizó junto a los cambios relevantes de Rust, pero la comprobación de igualdad reproducible puede mejorarse.
 
-### POKER 4
+## Prioridades siguientes
 
-7. Partida completa en PokerTH (`agente/entrenamiento/pokerth.sh`).
-8. Lecturas: aplicar lo aprendido al motor y resumirlo en `docs/lecturas.md`, citando fuentes.
-9. Medir la fuerza (seis jugadores, mano a mano, pilas cortas y largas) y revisión final de código y seguridad.
+1. Crear la calibración guiada para esta aplicación privada y comprobar que el perfil se guarda y reutiliza.
+2. Obtener una lectura local de capturas de esa aplicación; si el usuario no puede subir imágenes, ejecutar INICIAR.bat --leer "ruta/captura.png" y compartir el texto JSON resultante.
+3. Medir tiempos por etapa y comparar lectura automática frente a regiones de perfil confirmadas.
+4. Verificar los tamaños de apuesta disponibles y que las cantidades recomendadas se puedan ejecutar manualmente.
+5. Revisar visualmente las cuatro secciones de la página en distintos tamaños.
+6. Fijar dependencias/instalador y añadir comparación del artefacto WebAssembly generado.
+7. Ampliar pruebas estratégicas independientes para pilas cortas/largas, botes multiway y acciones poco habituales.
+
+## Ramas y decisión de integración
+
+- Base de desarrollo revisada: farol/mejoras-rapidez-interfaz.
+- Mejoras de auditoría: farol/visual-provisional.
+- Revisión abierta en borrador: PR #1 (https://github.com/Guti11nter11/POKER/pull/1). No se ha integrado en la rama base.
+- La ruta de uso actual es la captura visual local de la aplicación privada. La conexión POST /api/mesa queda como alternativa futura si el amigo puede integrarla.
+- Mantener el aviso visible para los participantes y enviar únicamente las cartas del héroe en cualquier futura integración estructurada.

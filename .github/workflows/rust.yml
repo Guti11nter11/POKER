@@ -13,5 +13,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - name: Probar el motor principal
-        run: cargo test --manifest-path motor/Cargo.toml -p farol-core
+      - name: Probar todos los paquetes Rust
+        run: cargo test --manifest-path motor/Cargo.toml --workspace
+      - name: Preparar el objetivo WebAssembly
+        run: rustup target add wasm32-unknown-unknown
+      - name: Comprobar que compila el motor que usa la aplicación
+        run: cargo build --manifest-path motor/Cargo.toml --release -p farol-wasm --target wasm32-unknown-unknown

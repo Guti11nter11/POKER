@@ -29,8 +29,11 @@ MAX_DOUBT = 4.5
 PATIENCE = 2.0
 #: Lo que se piensa cada jugada, en segundos.
 THINK = 2.0
-#: Lo que dura cada tanda de simulaciones; entre una y otra se vuelve a mirar la mesa.
-SLICE = 0.12
+#: Simulaciones que se añaden por tanda visual; las siguientes continúan el mismo acumulado.
+SAMPLES_PER_TICK = 1_000
+#: Tiempo de cálculo cooperativo antes de volver a capturar la mesa visual.
+#: No es un plazo duro: una llamada individual del motor no se puede interrumpir.
+SLICE = 0.025
 #: Manos simuladas a partir de las cuales el resultado ya no cambia.
 ENOUGH = 400_000
 
@@ -156,7 +159,7 @@ class Pilot:
         end = time.monotonic() + SLICE
         while True:
             style = self.options.style
-            result = self.brain.think(hand, samples=4_000, more=True, ranges=True, raises=raises, style=style)
+            result = self.brain.think(hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style)
             if settled(result) or time.monotonic() > end:
                 return result
 
@@ -256,13 +259,14 @@ class Pilot:
             return change
         me, *others = self.brain.view({**hand, "board": []})["players"]
         rivals = [(h["stack"], p["paid"]) for h, p in zip(hand["players"][1:], others) if not p["folded"]]
-        if me["folded"] or me["stack"] > 0 or max((stack for stack, _ in rivals), default=0) < before:
+        # Varias personas con menos fichas pueden cubrir juntas el all-in: cuenta todas sus aportaciones,
+        # no solo la pila del rival con más fichas.
+        table = sum(p["paid"] for p in others)
+        if me["folded"] or me["stack"] > 0 or table < before:
             return change
-        # Fue con todo contra alguien con más fichas. Si ahora tiene lo mismo que al sentarse, o menos
-        # que antes, lo normal es que haya vuelto a comprar… salvo que la mano explique esa cantidad.
+        # Fue con todo y perdió. Si ahora tiene lo mismo que al sentarse, lo normal es que haya recomprado.
         if now >= before and not same_amount(now, self._buy_in, 0.01):
             return change
-        table = sum(p["paid"] for p in others)
         nobody_called = same_amount(now, before + table, 0.003)
         split = any(paid < table and same_amount(now, before + (table - paid) / 2, 0) for _, paid in rivals)
         beaten_by_less = any(stack < before and abs(before - stack - now) <= 0.01 * before for stack, _ in rivals)
