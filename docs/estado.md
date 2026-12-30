@@ -39,10 +39,7 @@
 
 ## Decisión sobre la parte en directo
 
-El usuario confirma que la aplicación objetivo es una aplicación privada de escritorio creada por su amigo
-para partidas entre amigos; los participantes saben y aceptan que Farol se utilice. La identificación anterior
-como mesa SNAP de 888poker, con dinero real y desconocidos, fue un error y no debe usarse como premisa ni como
-bloqueo del proyecto.
+
 
 Objetivo: probar Farol con esa aplicación privada. La vía preferida sigue siendo la conexión explícita
 `POST /api/mesa` (`docs/conexion.md`). Si el amigo no puede integrar el envío, se evaluará el lector visual
