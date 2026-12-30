@@ -14,11 +14,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .brain import Brain, BrainError
-from .pilot import SLICE, THINK, Options, advice, settled
+from .pilot import THINK, Options, settled
 from .storage import Rivals
 
 ACTIONS = "fxcr"
 MAX_PLAYERS = 9
+
+#: Tiempo máximo de cálculo continuo antes de ceder el motor a una nueva actualización de la mesa.
+#: Brain serializa las llamadas; una tanda corta evita que un POST de la partida espere 120 ms.
+LINK_SLICE = 0.025
 
 
 class LinkError(Exception):
@@ -203,7 +207,7 @@ class Link:
             self._tell(phase="esperando", message="Esperando las cartas del centro.", situation=situation, busy=False)
             return False
         mine = view["to_act"] == 0
-        end = time.monotonic() + SLICE
+        end = time.monotonic() + LINK_SLICE
         while True:
             result = self.brain.think(hand, samples=4_000, more=True, ranges=True, style=style)
             if settled(result) or time.monotonic() > end:
@@ -217,8 +221,10 @@ class Link:
         if not mine:
             phase, message = "esperando", "Esperando tu turno."
         else:
-            # Los datos son exactos: el consejo sale con la primera tanda y se afina mientras se espera.
-            phase, message = "consejo", advice(result) if done else f"{advice(result)} Lo estoy afinando."
+            # La acción está disponible desde la primera tanda; la interfaz la marca como provisional
+            # hasta que termine el refinamiento. No ocultar la primera estimación.
+            phase = "consejo"
+            message = "Análisis completado." if done else "Recomendación provisional: se está afinando."
         self._tell(phase=phase, message=message, situation=situation, analysis=result, busy=not done)
         return not done
 
