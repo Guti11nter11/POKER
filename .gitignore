@@ -12,3 +12,5 @@ node_modules/
 # Datos de cada usuario: perfiles de rivales, calibraciones, capturas y claves
 /agente/datos/
 *.env
+/programa/
+uv.lock

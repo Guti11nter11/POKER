@@ -1,0 +1,41 @@
+name: Windows
+on:
+  push:
+    paths: ["agente/**", "INICIAR.bat", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+jobs:
+  instalar:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copiar a una carpeta con espacios y acentos
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\Mi póker nuevo"
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item INICIAR.bat, agente $d -Recurse
+          "CARPETA=$d" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Abrir INICIAR.bat y esperar a que Farol conteste
+        shell: pwsh
+        run: |
+          $p = Start-Process cmd -ArgumentList '/c', 'INICIAR.bat --sin-navegador' -WorkingDirectory $env:CARPETA -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $ok = $false
+          foreach ($i in 1..150) {
+            try { $r = Invoke-RestMethod http://127.0.0.1:8787/api/estado; $ok = $true; break } catch { Start-Sleep 2 }
+            if ($p.HasExited) { break }
+          }
+          Get-Content out.txt, err.txt
+          if (-not $ok) { throw "Farol no ha arrancado" }
+          "Contesta tras $($i * 2) s: $($r | ConvertTo-Json -Compress)"
+      - name: Abrirlo otra vez no arranca un segundo Farol
+        shell: cmd
+        run: |
+          cd /d "%CARPETA%"
+          call INICIAR.bat --sin-navegador
+      - name: Pruebas del programa
+        shell: pwsh
+        run: |
+          cd "$env:CARPETA\agente"
+          & "$env:CARPETA\programa\uv.exe" run --python 3.13 --isolated --extra dev python -m pytest -q

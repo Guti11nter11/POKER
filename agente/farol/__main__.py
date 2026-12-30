@@ -12,12 +12,31 @@ from dataclasses import asdict
 from pathlib import Path
 
 
+async def _already_open(port: int) -> bool:
+    """Si ya hay un Farol en marcha. Un segundo usaría otro puerto y la página del amigo no lo encontraría."""
+    from aiohttp import ClientError, ClientSession, ClientTimeout
+
+    try:
+        async with (
+            ClientSession(timeout=ClientTimeout(total=2)) as http,
+            http.get(f"http://127.0.0.1:{port}/api/estado") as answer,
+        ):
+            return "farol" in await answer.json()
+    except (ClientError, OSError, ValueError, TypeError, asyncio.TimeoutError):
+        return False
+
+
 async def _run(port: int, browser: bool) -> None:
     from .server import serve
 
+    if await _already_open(port):
+        print("Farol ya estaba abierto.")
+        if browser:
+            webbrowser.open(f"http://127.0.0.1:{port}/#directo")
+        return
     runner, port = await serve(port)
     url = f"http://127.0.0.1:{port}/"
-    print(f"Farol está en marcha: {url}\nDeja esta ventana abierta. Para cerrarlo, pulsa Ctrl+C.")
+    print(f"Farol está en marcha: {url}\nDeja esta ventana abierta. Para cerrar Farol, ciérrala.", flush=True)
     if browser:
         webbrowser.open(f"{url}#directo")
     try:
