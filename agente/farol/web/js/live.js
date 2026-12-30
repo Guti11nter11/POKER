@@ -8,8 +8,8 @@ import { $, el, icon, openDialog, parseNumber, store, svg } from './util.js';
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
 /** Momentos en los que hace falta que la persona mire. */
 const ALARM = ['duda', 'ciego'];
-/** Momentos en los que la jugada de Farol ya está decidida. */
-const DECIDED = ['consejo'];
+/** Estados en los que hay una acción estimada: provisional mientras piensa o estable al terminar. */
+const ADVICE_PHASES = ['pensando', 'consejo'];
 
 const plainScene = { turn: null, pot: 0, message: '', board: [], seats: [{ name: 'Tú', stack: 0, bet: 0, cards: [null, null] }] };
 
@@ -253,7 +253,7 @@ export class Live {
     const ui = this.#ui;
     const { analysis } = p;
     this.#root.classList.add('encendido');
-    const hasAdvice = Boolean(analysis?.action && DECIDED.includes(p.phase));
+    const hasAdvice = Boolean(analysis?.action && ADVICE_PHASES.includes(p.phase));
     const stable = Boolean(analysis?.settled);
     const provisional = hasAdvice && (p.busy || !stable);
     const order = hasAdvice ? analysis.label : '';
@@ -337,7 +337,7 @@ export class Live {
       close: () => { leaving = true; pip.close(); },
       update: (p, text, verdict) => {
         page.body.classList.add('encendido');
-        const hasAdvice = Boolean(text && p.phase === 'consejo');
+        const hasAdvice = Boolean(text && ADVICE_PHASES.includes(p.phase));
         adviceStatus.hidden = !hasAdvice;
         const stable = Boolean(p.analysis?.settled);
         const provisional = hasAdvice && (p.busy || !stable);
