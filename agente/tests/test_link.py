@@ -34,7 +34,7 @@ def hand(**changes):
 
 @pytest.fixture
 def link(brain, tmp_path, monkeypatch):
-    monkeypatch.setattr(link_module, "SLICE", 0.0)
+    monkeypatch.setattr(link_module, "LINK_SLICE", 0.0)
     told, hands = [], []
     link = Link(brain, Rivals(tmp_path / "r.json"), Options(think=0.001), told.append, hands.append)
     link.told, link.hands = told, hands
@@ -59,6 +59,7 @@ def test_the_first_advice_does_not_wait(link):
     assert link.tick()
     first = link.told[-1]
     assert first["phase"] == "consejo" and first["busy"] and first["analysis"]["action"]
+    assert "provisional" in first["message"].lower()
     link.tick()
     assert link.told[-1]["analysis"]["samples"] > first["analysis"]["samples"]
 
