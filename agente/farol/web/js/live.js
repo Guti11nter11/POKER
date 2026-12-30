@@ -181,8 +181,8 @@ export class Live {
     if (problem) return el('p', { class: 'parte malo' }, problem);
     const chosen = source.region
       ? `Zona elegida: ${Math.round(source.region[2] * 100)} % de ancho por ${Math.round(source.region[3] * 100)} % de alto.`
-      : 'Ahora mira la pantalla entera. Va mejor si le señalas la ventana de la partida.';
-    const button = el('button', { type: 'button', class: 'secundario', onclick: () => this.#chooseRegion(source, change, button) }, source.region ? 'Cambiar la zona' : 'Señalar la ventana');
+      : 'Ahora mira la pantalla entera. Va mejor si recortas la zona donde se juega.';
+    const button = el('button', { type: 'button', class: 'secundario', onclick: () => this.#chooseRegion(source, change, button) }, source.region ? 'Cambiar la zona' : 'Seleccionar zona de la mesa');
     return el('div', { class: 'bloque' },
       monitors.length > 1 && el('label', { class: 'campo' }, el('span', {}, 'Pantalla'),
         el('select', { onchange: (e) => change({ monitor: Number(e.target.value), region: null }) },
