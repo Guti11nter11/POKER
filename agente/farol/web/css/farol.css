@@ -238,6 +238,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .opciones th, .opciones td { padding: 5px 0; text-align: start; font-weight: 450; vertical-align: middle; line-height: 1.25; }
 .opciones th { width: 36%; padding-inline-end: 10px; }
 .opciones th small { display: block; font-size: 13px; color: var(--tinta-suave); }
+.opciones th .recomendada-texto { color: var(--azul); font-weight: 800; }
 .opciones .numero { width: 64px; text-align: end; font-variant-numeric: tabular-nums; }
 .opciones .mejor th, .opciones .mejor .numero { font-weight: 720; }
 .opciones .barra { position: relative; height: 32px; }
