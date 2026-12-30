@@ -260,3 +260,102 @@ def test_profile_ignores_rubbish():
 def test_profile_boxes_follow_the_window():
     region = Profile.to_region(Box(100, 50, 200, 100), (1000, 500))
     assert Profile.to_box(region, (2000, 1000)) == Box(200, 100, 400, 200)
+
+
+# --- mesa calibrada: solo sus regiones ------------------------------------------------------------
+
+
+class _Counting:
+    """Cuenta cuántas veces se busca en toda la imagen."""
+
+    def __init__(self, table: DrawnTable):
+        self.reader = table.reader()
+        self.everywhere = 0
+        cards, texts = self.reader.cards, self.reader.texts
+        scan, find = cards.scan, texts.find
+
+        def counted_scan(img):
+            self.everywhere += 1
+            return scan(img)
+
+        def counted_find(img, region=None):
+            self.everywhere += region is None
+            return find(img, region)
+
+        cards.scan, texts.find = counted_scan, counted_find
+
+
+def _calibrated(table: DrawnTable) -> Profile:
+    profile = Profile.from_view(interpret(table), table.image.size, table.img)
+    profile.confirmed = True
+    assert not profile.missing()
+    return profile
+
+
+def test_calibrated_table_reads_only_its_regions():
+    table = standard_table()
+    view = interpret(table)
+    counting = _Counting(table)
+    again = counting.reader.interpret(table.img, _calibrated(table))
+    assert counting.everywhere == 0
+    assert (again.hole, again.board, again.pot, again.to_call) == (view.hole, view.board, view.pot, view.to_call)
+    assert again.hero_stack == view.hero_stack and again.confidence >= 0.8
+    assert [(s.name, s.stack, s.bet, s.in_hand, s.dealer) for s in again.seats] == [
+        (s.name, s.stack, s.bet, s.in_hand, s.dealer) for s in view.seats
+    ]
+
+
+def test_calibrated_table_looks_for_the_dealer_once_per_hand():
+    profile = _calibrated(standard_table())
+    table = standard_table(turn=False)
+    for seat in profile.seats:
+        seat.dealer = None
+    counting = _Counting(table)
+    first = counting.reader.interpret(table.img, profile)
+    second = counting.reader.interpret(table.img, profile)
+    assert counting.everywhere == 1
+    assert [s.dealer for s in first.seats] == [s.dealer for s in second.seats] == [True, False, False]
+    # Donde ha salido se apunta, para no tener que buscarlo más.
+    assert list(first.learned) == ["seats.0.dealer"]
+
+
+def test_calibrated_table_does_not_look_everywhere_in_your_turn():
+    table = standard_table()
+    profile = _calibrated(table)
+    for seat in profile.seats:
+        seat.dealer = None
+    counting = _Counting(table)
+    view = counting.reader.interpret(table.img, profile)
+    assert counting.everywhere == 0 and view.my_turn and not any(s.dealer for s in view.seats)
+
+
+def test_calibrated_bet_that_grows_is_read_whole():
+    """Al calibrar se vio «2»; luego la misma persona pone «16,50» en el mismo sitio y no se lee cortado."""
+    small = standard_table()
+    profile = _calibrated(small)
+    big = DrawnTable()
+    big.texts, big.cards, big.discs = [t for t in small.texts if t.text != "40"], small.cards, small.discs
+    big.image = small.image.copy()
+    big.draw = __import__("PIL.ImageDraw", fromlist=["ImageDraw"]).Draw(big.image)
+    big.text("16,50", 150 + (640 - 150) // 4, 420 + (400 - 420) // 3 + 20, 18)
+    view = big.reader().interpret(big.img, profile)
+    assert view.seats[0].bet == 16.5
+
+
+def test_calibrated_bet_read_differently_each_time_is_doubtful():
+    table = standard_table()
+    profile = _calibrated(table)
+    reader = table.reader()
+    reader.texts.recognize = lambda img, boxes, stretch=1.0: [("3" if stretch == 1.0 else "5", 0.9) for _ in boxes]
+    view = reader.interpret(table.img, profile)
+    assert view.confidence <= 0.5
+    assert any("apuesta de Ana" in p for p in view.problems)
+
+
+def test_calibrated_bet_wins_by_majority():
+    table = standard_table()
+    profile = _calibrated(table)
+    reader = table.reader()
+    reader.texts.recognize = lambda img, boxes, stretch=1.0: [("46", 0.9) for _ in boxes]
+    view = reader.interpret(table.img, profile)
+    assert view.seats[0].bet == 46

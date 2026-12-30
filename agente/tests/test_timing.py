@@ -1,13 +1,10 @@
 """El cronómetro: mide cuando se enciende y, apagado, no cambia nada."""
 
-import numpy as np
 import pytest
 from test_pilot import fast, make  # noqa: F401  (fast se usa como fixture automática)
 
 from farol import timing
-from farol.pilot import only_outside
 from farol.timing import Clock, clock, load, report, summary
-from farol.vision.profile import Profile
 
 
 @pytest.fixture(autouse=True)
@@ -50,18 +47,6 @@ def test_empty_report():
     assert "Todavía no hay tiempos" in report([])
 
 
-def test_change_only_outside_the_profile():
-    profile = Profile(pot=(0.4, 0.4, 0.2, 0.1))
-    old = np.zeros((100, 100, 3), np.uint8)
-    clock_moved = old.copy()
-    clock_moved[0:5, 0:5] = 255  # un reloj en la esquina
-    pot_moved = old.copy()
-    pot_moved[45, 50] = 255
-    assert only_outside(old, clock_moved, profile)
-    assert not only_outside(old, pot_moved, profile)
-    assert not only_outside(old, clock_moved, None)
-
-
 def test_pilot_measures_a_turn(brain, tmp_path):
     clock.turn_on(tmp_path / "t.jsonl")
     pilot, _, told, _ = make(brain, tmp_path)
@@ -102,3 +87,10 @@ def test_setting_turns_the_clock_on():
     assert clean_settings({})["timing"] is False
     assert clean_settings({"timing": True})["timing"] is True
     assert clean_settings({"timing": "sí"})["timing"] is False
+
+
+def test_report_counts_turns_without_advice():
+    lines = [{"t": 0, "fases": {}, "cuentas": {"turnos": 5, "sin_consejo": 2, "sin_consejo_no_cuadra": 2}}]
+    text = report(lines)
+    assert "turnos tuyos: 5" in text and "turnos sin consejo confirmado: 2" in text
+    assert "no cuadraba: 2" in text and "tenía dudas" not in text

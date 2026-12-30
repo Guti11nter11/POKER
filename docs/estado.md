@@ -144,8 +144,38 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     quién es cada una, es tan importante como la velocidad.**
   - Hacen falta una forma de vaciar los tiempos antes de medir (por ejemplo `INICIAR.bat --tiempos borrar`) y un
     contador de turnos sin consejo, con su motivo (duda, no cuadra, lectura insegura).
-- **Pendiente:** pasos 3 y 4 (dejar de releer por el reloj y leer solo las regiones), 5 (candado del
-  historial), 6 y 8–9.
+- **Mesa del usuario (mesa.json, leído en su PC):** 5 rivales con nombre, fichas, apuesta y cartas; sitio
+  del repartidor solo para el héroe. Por eso se buscaban cartas en toda la imagen en cada lectura: `_dealer`
+  miraba toda la imagen siempre que el botón no estuviera en un sitio aprendido.
+- **Pasos 3 y 4 (hechos, a falta de probarlos en la mesa real):**
+  - Con la mesa confirmada y completa (`_Table.regional`) ya no se busca nada en toda la imagen: cada
+    región se lee en un recorte con margen a los lados (una cifra que crece, «2» → «16,50», no se corta) y
+    vale lo que caiga sobre todo dentro. Los botones se leen solo en su zona. Un recorte idéntico a uno ya
+    leído no se vuelve a leer (`TableReader.texts_in`).
+  - Repartidor: si no está en un sitio aprendido, se busca en toda la imagen como mucho dos veces por mano y
+    nunca en tu turno; donde salga se apunta en mesa.json (`view.learned` → `Service.improve_profile`, solo
+    con lecturas seguras). En unas manos todos los asientos tienen su sitio y no se vuelve a buscar.
+  - Cartas de quien no tenga sitio: se miran donde las tienen los demás respecto a su placa, y se aprende.
+    Apuestas de quien no tenga sitio: se buscan solo alrededor de su placa.
+  - Apuestas con sitio fijo: solo cuentan cantidades solas, y se leen tres veces (normal, con más margen y
+    estirada). Gana la mayoría; si las tres salen distintas se avisa y baja la confianza (mejor «duda» que
+    una apuesta equivocada). «16» y «6 c» se leen como 16 y 6.
+  - Paso 3 (`vision/watch.py`): con perfil, el piloto solo compara sus regiones sin las zonas a ignorar; si
+    no cambian, no relee. Lo que cambia en el nombre o las fichas de alguien sin cambiar lo leído allí, fuera
+    de la franja de la letra, a la segunda vez se toma por ruido y se guarda en `ignore` (sale en rojo en la
+    captura con cajas).
+  - Como ahora no se relee si nada cambia, el consejo se confirma cuando la misma lectura dura 0,3 s
+    (`STEADY`) en vez de esperar una segunda lectura completa.
+  - Medición: `INICIAR.bat --tiempos borrar` empieza de cero; el resumen cuenta tus turnos y los que
+    acabaron sin consejo confirmado, con el motivo (lectura insegura, dudas, no cuadra, no se entiende,
+    aún pensando). «lecturas_fuera» pasa a ser «lecturas_evitadas».
+  - Prueba con una mesa dibujada con la misma disposición y los modelos de verdad: una lectura en la que
+    cambian las fichas y la apuesta de un rival tarda 44 ms con la mesa confirmada y 165 ms sin ella (aquí;
+    en el PC del usuario la lectura completa tardaba 1,15 s). 202 pruebas.
+  - Sin capturas reales no se ha podido ver por qué salió «16» en vez de «2». Si se repite con esta versión,
+    lo que más ayuda es `INICIAR.bat --leer captura.png` de ese momento.
+- **Siguiente:** que el usuario borre los tiempos (`--tiempos borrar`), juegue unos 15 minutos con «Medir
+  tiempos» y pase el resumen. Después: paso 5 (candado del historial), 6 y 8–9.
 
 ## Prioridades siguientes
 

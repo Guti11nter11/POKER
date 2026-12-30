@@ -223,6 +223,33 @@ class Service:
         self._calibration_changed()
         self.notify(self.status())
 
+    def improve_profile(self, places: dict[str, tuple], ignore: list[tuple] | None = None) -> None:
+        """La mesa confirmada sigue aprendiendo sola: sitios que faltaban y zonas que se mueven solas.
+
+        Solo se añade lo que no se sabía; lo que ya estaba (y lo que confirmó la persona) no se toca.
+        """
+        with self._lock:
+            profile = self.profile
+            if not profile.confirmed:
+                return
+            changed = False
+            for key, region in places.items():
+                parts = key.split(".")
+                holder = profile
+                if parts[0] == "seats":
+                    if int(parts[1]) >= len(profile.seats):
+                        continue
+                    holder = profile.seats[int(parts[1])]
+                if getattr(holder, parts[-1], 0) is None:
+                    setattr(holder, parts[-1], tuple(region))
+                    changed = True
+            for region in ignore or []:
+                if tuple(region) not in profile.ignore:
+                    profile.ignore.append(tuple(region))
+                    changed = True
+            if changed:
+                profile.save(self._profile_path)
+
     def recalibrate(self) -> None:
         """Olvida las zonas y vuelve a aprenderlas desde cero."""
         with self._lock:
@@ -332,4 +359,10 @@ class _WithProfile:
         if profile is None:
             # Mientras no hay mesa confirmada, cada lectura buena enseña dónde está cada cosa.
             self._service._learn(img, view)
+        elif view.learned and view.confidence >= 0.8:
+            self._service.improve_profile(view.learned)
         return view
+
+    def ignore(self, regions: list[tuple]) -> None:
+        """Zonas que cambian solas sin cambiar nada de lo que se lee (la barra del tiempo)."""
+        self._service.improve_profile({}, regions)

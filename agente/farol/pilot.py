@@ -22,6 +22,7 @@ from .screen import Source, SourceError
 from .storage import Rivals
 from .timing import clock
 from .vision.types import TableView
+from .vision.watch import Watch
 
 #: Por debajo de esta seguridad en la lectura no se aconseja.
 MIN_CONFIDENCE = 0.8
@@ -29,6 +30,8 @@ MIN_CONFIDENCE = 0.8
 MAX_DOUBT = 4.5
 #: Lo que se insiste en leer mejor antes de aceptar una lectura con dudas, en segundos.
 PATIENCE = 2.0
+#: Lo que tiene que durar la misma lectura en tu turno para dar el consejo por confirmado.
+STEADY = 0.3
 #: Lo que se piensa cada jugada, en segundos.
 THINK = 2.0
 #: Simulaciones que se añaden por tanda visual; las siguientes continúan el mismo acumulado.
@@ -89,8 +92,10 @@ class Pilot:
         self.brain = brain
         self.options = options or Options()
         self.follower = Follower(brain, rivals, self.options.blinds)
+        #: La última captura que se leyó, y con qué se compara cada captura nueva.
         self.frame: np.ndarray | None = None
         self.frame_id = 0
+        self._watch: Watch | None = None
         self._on_change, self._on_hand = on_change, on_hand
         self._stop = threading.Event()
         self._view = TableView()
@@ -102,6 +107,8 @@ class Pilot:
         #: y qué tiempos de consejo de este turno ya se han apuntado.
         self._key_since = 0.0
         self._timed: set[str] = set()
+        #: Por qué no hay consejo todavía en este turno (lectura, duda, no_cuadra, seguidor).
+        self._why: str | None = None
         self._flushed = time.monotonic()
         #: Número de la mano en curso, fichas con las que se empezó y ciega grande.
         self._stake: tuple[int, float, float] | None = None
@@ -184,20 +191,40 @@ class Pilot:
                 return result
 
     def _look(self) -> TableView:
-        """Captura y lee la mesa. Si la imagen es idéntica a la anterior no se vuelve a leer."""
+        """Captura y lee la mesa. Si no ha cambiado nada que importe, no se vuelve a leer.
+
+        Sin mesa calibrada, cualquier cambio en la imagen obliga a leer. Con ella solo cuentan sus
+        regiones, sin las zonas que se mueven solas (la barra del tiempo, que además se aprende aquí).
+        """
         with clock.phase("captura"):
             img = self.source.grab()
+        profile = getattr(self.reader, "profile", None)
+        changes: dict | None = None
         with clock.phase("comparar"):
-            changed = self.frame is None or not np.array_equal(img, self.frame)
-        if changed:
-            if clock.enabled:
-                clock.count("lecturas")
-                if self.frame is not None and only_outside(self.frame, img, getattr(self.reader, "profile", None)):
-                    clock.count("lecturas_fuera")
-            with clock.phase("interpretar"):
-                self._view = self.reader.interpret(img)
-            self.frame = img
-            self.frame_id += 1
+            if self.frame is None or self.frame.shape != img.shape:
+                changed = True
+            elif profile is not None:
+                if self._watch is None or not self._watch.fits(profile, img):
+                    self._watch = Watch(profile, (img.shape[1], img.shape[0]), self._watch)
+                changes = self._watch.changes(self.frame, img)
+                changed = bool(changes)
+            else:
+                changed = not np.array_equal(img, self.frame)
+        if not changed:
+            if clock.enabled and changes is not None and not np.array_equal(img, self.frame):
+                clock.count("lecturas_evitadas")
+            return self._view
+        if clock.enabled:
+            clock.count("lecturas")
+        before = self._view
+        with clock.phase("interpretar"):
+            self._view = self.reader.interpret(img)
+        if changes and self._watch is not None:
+            zones = self._watch.learn(changes, before, self._view)
+            if zones and hasattr(self.reader, "ignore"):
+                self.reader.ignore(zones)
+        self.frame = img
+        self.frame_id += 1
         return self._view
 
     def _my_turn(self, view: TableView) -> float:
@@ -206,13 +233,15 @@ class Pilot:
         key = _key(view)
         if view.confidence < MIN_CONFIDENCE or len(view.hole) != 2:
             what = view.problems[0] if view.problems else "No veo bien tus cartas."
-            return self._unsure(view, _sentence(what))
+            return self._unsure(view, _sentence(what), "lectura")
         # Dos lecturas iguales seguidas: así no se decide con las cartas a medio repartir. Mientras llega
         # la segunda ya se piensa con la primera, pero el consejo solo se da por bueno al confirmarla.
-        confirmed = key == self._last_key
-        if not confirmed:
+        # Con la mesa calibrada no se relee si no cambia nada: lo que se pide es que dure un poco igual.
+        fresh = key != self._last_key
+        if fresh:
             self._last_key, self._key_since = key, now
-        elif "espera" not in self._timed:
+        confirmed = not fresh and now - self._key_since >= STEADY
+        if confirmed and "espera" not in self._timed:
             self._timed.add("espera")
             clock.add("espera_confirmar", now - self._key_since)
         if self._thought is None or self._thought.key != key:
@@ -223,16 +252,17 @@ class Pilot:
                 with clock.phase("seguidor"):
                     situation = follower.update(view)
             except (Unsure, BrainError) as e:
-                return self._unsure(view, _sentence(str(e)))
+                return self._unsure(view, _sentence(str(e)), "seguidor")
             if confirmed:
                 self._count_hand()
             if situation.doubt >= 1 and now - self._turn_since < PATIENCE:
+                self._why = "duda"
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
-                return self._unsure(view, "Lo que veo en la mesa no cuadra.")
+                return self._unsure(view, "Lo que veo en la mesa no cuadra.", "no_cuadra")
             if "legal" not in situation.view:
                 # La pantalla dice que te toca, pero la mano reconstruida aún no: se espera otra lectura.
-                return self._unsure(view, "Todavía no sé qué ha hecho cada uno antes que tú.")
+                return self._unsure(view, "Todavía no sé qué ha hecho cada uno antes que tú.", "seguidor")
             self._thought = Thought(key, situation, self._sizes(view, situation), now, real=confirmed)
         thought = self._thought
         if confirmed and not thought.real:
@@ -241,14 +271,14 @@ class Pilot:
                 with clock.phase("seguidor"):
                     real = self.follower.update(view)
             except (Unsure, BrainError) as e:
-                return self._unsure(view, _sentence(str(e)))
+                return self._unsure(view, _sentence(str(e)), "seguidor")
             self._count_hand()
             thought.real = True
             if real.hand != thought.situation.hand:
                 # La copia entendió otra cosa: se empieza a pensar con lo de verdad.
                 if real.doubt >= MAX_DOUBT or "legal" not in real.view:
                     self._thought = None
-                    return self._unsure(view, "Lo que veo en la mesa no cuadra.")
+                    return self._unsure(view, "Lo que veo en la mesa no cuadra.", "no_cuadra")
                 thought = self._thought = Thought(key, real, self._sizes(view, real), now)
             thought.situation = real
         situation = thought.situation
@@ -287,7 +317,13 @@ class Pilot:
         return 0.3
 
     def _new_turn(self) -> None:
-        self._last_key = self._thought = self._turn_since = None
+        if self._turn_since is not None and clock.enabled:
+            # Acaba un turno tuyo: se cuenta, y si no llegó a darse consejo, por qué.
+            clock.count("turnos")
+            if "confirmado" not in self._timed:
+                clock.count("sin_consejo")
+                clock.count(f"sin_consejo_{self._why or 'pensando'}")
+        self._last_key = self._thought = self._turn_since = self._why = None
         self._timed.clear()
 
     def _timed_advice(self, which: str) -> None:
@@ -302,8 +338,9 @@ class Pilot:
         can = situation.view["legal"]["min_raise"] is not None and any(k in view.buttons for k in RAISES)
         return None if can else []
 
-    def _unsure(self, view: TableView, why: str) -> float:
-        """No se ve claro: se dice y se sigue mirando."""
+    def _unsure(self, view: TableView, why: str, kind: str = "seguidor") -> float:
+        """No se ve claro: se dice y se sigue mirando. `kind` es el motivo, para contar turnos sin consejo."""
+        self._why = kind
         self._tell("duda", why, analysis=None, busy=False)
         return 0.3
 
@@ -391,35 +428,6 @@ class _Untouched:
 
     def save(self) -> None:
         pass
-
-
-def only_outside(old: np.ndarray, new: np.ndarray, profile: Any) -> bool:
-    """Si todo lo que ha cambiado entre dos capturas queda fuera de las regiones del perfil.
-
-    Sin perfil (o sin regiones) no se sabe: devuelve False. Solo se usa para medir.
-    """
-    regions = profile_regions(profile)
-    if not regions or old.shape != new.shape:
-        return False
-    moved = np.any(old != new, axis=-1) if old.ndim == 3 else old != new
-    height, width = moved.shape
-    for x, y, w, h in regions:
-        x0, y0 = int(x * width), int(y * height)
-        x1, y1 = int(np.ceil((x + w) * width)), int(np.ceil((y + h) * height))
-        if moved[y0:y1, x0:x1].any():
-            return False
-    return True
-
-
-def profile_regions(profile: Any) -> list[tuple]:
-    """Todas las regiones de un perfil, en proporciones (x, y, ancho, alto)."""
-    if profile is None:
-        return []
-    out = [*profile.hole, *profile.board, *profile.buttons.values()]
-    out += [r for r in (profile.pot, profile.hero_stack, profile.hero_bet, profile.hero_dealer) if r]
-    for seat in profile.seats:
-        out += [r for r in (seat.name, seat.stack, seat.bet, seat.cards, seat.dealer) if r]
-    return out
 
 
 def _key(view: TableView) -> tuple:

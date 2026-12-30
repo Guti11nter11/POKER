@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from itertools import pairwise
@@ -47,6 +48,10 @@ def _gap(a: Box, b: Box) -> tuple[float, float]:
 def _distance(a: Box, b: Box) -> float:
     dx, dy = _gap(a, b)
     return math.hypot(max(0.0, dx), max(0.0, dy))
+
+
+def _within(point: tuple[float, float], b: Box) -> bool:
+    return b.x <= point[0] <= b.x + b.w and b.y <= point[1] <= b.y + b.h
 
 
 def _covered(a: Box, b: Box) -> float:
@@ -260,14 +265,41 @@ class _Buttons:
 class TableReader:
     """Lee mesas con `interpret`. Los modelos se abren la primera vez que hacen falta."""
 
+    #: Recortes ya leídos que se recuerdan: entre dos capturas casi todas las regiones salen iguales.
+    CACHE = 400
+
     def __init__(self, threads: int = 2, cards: CardReader | None = None, texts: TextReader | None = None):
         self.cards = cards or CardReader(threads)
         self.texts = texts or TextReader(threads)
+        self._crops: OrderedDict[tuple, list[SeenText]] = OrderedDict()
+        #: Con la mesa calibrada, dónde se vio el botón de repartidor en la mano en curso: no se mueve hasta
+        #: la mano siguiente, así que se busca en toda la imagen como mucho dos veces por mano. Guarda las
+        #: cartas propias, dónde estaba y cuántas veces se ha buscado.
+        self.dealer_seen: tuple[tuple[str, ...], Box | None, int] | None = None
 
     def interpret(self, img: np.ndarray, profile: Profile | None = None) -> TableView:
-        """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte."""
+        """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte.
+
+        Con un perfil confirmado y completo solo se miran sus regiones: nunca toda la imagen.
+        """
         height, width = img.shape[:2]
         return _Table(self, img, (width, height), profile or Profile()).read()
+
+    def texts_in(self, img: np.ndarray, box: Box) -> list[SeenText]:
+        """Textos de un recorte. Si el recorte es idéntico a uno ya leído, se devuelve lo de entonces."""
+        height, width = img.shape[:2]
+        x0, y0 = max(0, min(box.x, width)), max(0, min(box.y, height))
+        x1, y1 = max(x0, min(width, box.x + box.w)), max(y0, min(height, box.y + box.h))
+        key = (x0, y0, x1, y1, hash(img[y0:y1, x0:x1].tobytes()))
+        if (found := self._crops.get(key)) is not None:
+            self._crops.move_to_end(key)
+            return found
+        with clock.phase("texto_region"):
+            found = self.texts.find(img, Box(x0, y0, x1 - x0, y1 - y0))
+        self._crops[key] = found
+        if len(self._crops) > self.CACHE:
+            self._crops.popitem(last=False)
+        return found
 
 
 class _Table:
@@ -282,6 +314,11 @@ class _Table:
         self.middle = (size[0] / 2, 0.42 * size[1])
         #: Las comunes están a medio salir o falta alguna por leer.
         self.torn = False
+        #: Mesa calibrada y completa: se lee región por región y nunca toda la imagen.
+        self.regional = profile.confirmed and not profile.missing()
+        self._marks: dict[Region, bool] = {}
+        #: Apuestas que no salen igual al leerlas otra vez.
+        self.unsure_bets: list[str] = []
 
     @cached_property
     def _everywhere(self) -> tuple[list[SeenCard], list[SeenCard]]:
@@ -296,16 +333,18 @@ class _Table:
     def read(self) -> TableView:
         view, profile = self.view, self.profile
         known = len(profile.hole) == 2 and len(profile.board) == 5
-        known = known and bool(profile.seats) and all(s.cards for s in profile.seats)
+        known = self.regional or (known and bool(profile.seats) and all(s.cards for s in profile.seats))
         if not known:
             view.cards = list(self._everywhere[0])
-        with clock.phase("texto_global"):
-            view.texts = self.reader.texts.find(self.img)
+        if not self.regional:
+            with clock.phase("texto_global"):
+                view.texts = self.reader.texts.find(self.img)
         faces = [c for c in view.cards if c.code != "??"]
         backs = [c for c in view.cards if c.code == "??"]
         self._find_board(faces)
         self._find_hole(faces)
-        self.torn |= self._being_dealt(faces)
+        if not self.regional:
+            self.torn |= self._being_dealt(faces)
         if known:
             view.cards = [*self.hole, *self.board]
             faces = list(view.cards)
@@ -334,18 +373,36 @@ class _Table:
     def _inside(self, region: Region) -> list[SeenText]:
         """Textos de una región fija. Si en la pasada general no salió ninguno, se mira de cerca."""
         box = self._area(region)
+        if self.regional:
+            # Se lee con margen a los lados: una cifra más larga que la que se vio al calibrar («2» y
+            # luego «16,50») se saldría de la región y se leería cortada. Vale lo que caiga sobre todo dentro.
+            near = self._read_area(_grow(box, box.h, 0.15 * box.h))
+            found = [t for t in near if _covered(t.box, box) > 0.5 or _within(_center(t.box), box)]
+            self.view.seen[region] = (" ".join(t.text for t in found), [t.box for t in found])
+            return found
         found = [t for t in self.view.texts if _covered(t.box, box) > 0.6]
         if found:
             return found
         with clock.phase("texto_region"):
             return self.reader.texts.find(self.img, box)
 
+    def _read_area(self, box: Box) -> list[SeenText]:
+        """Textos de un trozo de la captura. Se suman a los de la lectura, sin repetir."""
+        found = self.reader.texts_in(self.img, box)
+        texts = self.view.texts
+        for t in found:
+            if not any(o.text == t.text and _covered(t.box, o.box) > 0.7 for o in texts):
+                texts.append(t)
+        return found
+
     def _marked(self, region: Region) -> bool:
         """¿Está el botón de repartidor en esa región?"""
-        texts = [t for t in self.view.texts if _covered(t.box, self._area(region)) > 0.6]
-        return (
-            any(_plain(t.text) in _DEALER for t in texts) or self.reader.cards.disc(self.img, self._area(region)) > 0.5
-        )
+        if region not in self._marks:
+            box = self._area(region)
+            texts = self._read_area(box) if self.regional else self.view.texts
+            said = any(_plain(t.text) in _DEALER for t in texts if _covered(t.box, box) > 0.6)
+            self._marks[region] = said or self.reader.cards.disc(self.img, box) > 0.5
+        return self._marks[region]
 
     # --- cartas
 
@@ -471,6 +528,8 @@ class _Table:
             # Con dos botones no salen donde con tres: de lo aprendido vale la zona, no el sitio de cada uno.
             zone = _union([self._area(r) for r in self.profile.buttons.values()])
             zone = _grow(zone, 1.5 * zone.h, 0.5 * zone.h)
+            if self.regional:
+                texts = [t for t in self._read_area(zone) if not self._on_card(t, cards)]
             texts, floor = [t for t in texts if _covered(t.box, zone) > 0.6], 0
         labels: list[tuple[SeenText, Label]] = []
         for t in texts:
@@ -864,7 +923,9 @@ class _Table:
                 elif seat.stack is None and any(_ALL.match(_plain(t.text)) for t in inside):
                     seat.stack = 0.0
             if regions.bet:
-                seat.bet = (_first_amount(self._inside(regions.bet)) or (0.0,))[0]
+                seat.bet = self._bet(
+                    self._inside(regions.bet), areas["bet"], f"la apuesta de {seat.name or 'un rival'}"
+                )
             if regions.cards and seat.in_hand is None:
                 seat.in_hand = self._card(self.img, areas["cards"]) is not None
             if regions.dealer and self._marked(regions.dealer):
@@ -874,7 +935,9 @@ class _Table:
             fixed.append(regions)
 
         lacking = {i: s.box for i, (s, r) in enumerate(zip(seats, fixed)) if not r.cards and s.in_hand is None}
-        if lacking:
+        if lacking and self.regional:
+            self._guess_cards(seats, fixed, lacking)
+        elif lacking:
             taken = [self._area(r.cards) for r in fixed if r.cards]
             free = [c for c in others if all(_covered(c.box, b) < 0.5 for b in taken)]
             out = self._said_out(texts, lacking, [self.own] if self.own else [])
@@ -885,7 +948,8 @@ class _Table:
                 if i in out or holders or any(s.in_hand for s in seats):
                     seats[i].in_hand = i in holders
         # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía.
-        seats = [s for s in seats if s.name is not None or s.stack is not None or s.in_hand]
+        kept = [(s, r) for s, r in zip(seats, fixed) if s.name is not None or s.stack is not None or s.in_hand]
+        seats, fixed = [s for s, _ in kept], [r for _, r in kept]
 
         mine = None if profile.hero_stack else self._own_plate(*self._plates(texts))
         if mine:
@@ -895,6 +959,11 @@ class _Table:
             view.regions["hero_stack"][0] if mine else self._area(profile.hero_stack) if profile.hero_stack else None
         )
         hero = [b for b in (self.own, stack) if b]
+        if self.regional:
+            self._missing_bets(seats, fixed, hero)
+            self._regional_dealer(seats, fixed, hero)
+            view.seats = seats
+            return
         used = [*hero, *(b for s in seats for b in s.regions.values())]
         rest = [t for t in texts if _plain(t.text) in _DEALER or all(_covered(t.box, b) < 0.6 for b in used)]
         self._bets(rest, seats, hero, mine)
@@ -902,6 +971,54 @@ class _Table:
         if not any(s.dealer for s in seats) and not all(places):
             self._dealer(rest, seats, hero)
         view.seats = seats
+
+    def _guess_cards(self, seats: list[Seat], fixed: list[SeatRegions], lacking: dict[int, Box]) -> None:
+        """Con la mesa calibrada, las cartas de quien no tiene sitio para ellas se miran donde las tienen los
+        demás respecto a su placa. Si salen, ese sitio se apunta para el perfil."""
+        shifts = []
+        for seat, regions in zip(seats, fixed):
+            if regions.cards:
+                c, b = self._area(regions.cards), seat.box
+                shifts.append(((c.x - b.x) / b.h, (c.y - b.y) / b.h, c.w / b.h, c.h / b.h))
+        if not shifts:
+            return
+        dx, dy, w, h = (float(np.median(v)) for v in zip(*shifts))
+        width, height = self.size
+        for i in lacking:
+            b = seats[i].box
+            box = Box(round(b.x + dx * b.h), round(b.y + dy * b.h), round(w * b.h), round(h * b.h))
+            if box.x < 0 or box.y < 0 or box.x + box.w > width or box.y + box.h > height:
+                continue
+            seats[i].in_hand = self._card(self.img, box) is not None
+            if seats[i].in_hand:
+                seats[i].regions["cards"] = box
+                k = next(k for k, r in enumerate(self.profile.seats) if r is fixed[i])
+                self.view.learned[f"seats.{k}.cards"] = self.profile.to_region(box, self.size)
+
+    def _bet(self, texts: list[SeenText], box: Box, what: str) -> float:
+        """Apuesta de una región fija: la cantidad sola que mejor cae dentro, comprobada leyéndola otra vez.
+
+        Una cifra mal leída rara vez sale igual de las tres maneras. Si no hay mayoría, se avisa: mejor
+        dudar que apuntarle a alguien una apuesta que no ha hecho.
+        """
+        amounts = [(t, v) for t in texts if (v := pure_amount(t.text)) is not None and v > 0]
+        if not amounts:
+            # «Apuesta 40»: si no hay ninguna cantidad sola, vale la primera que se lea.
+            return (_first_amount(texts) or (0.0,))[0]
+        t, value = max(amounts, key=lambda a: _covered(a[0].box, box))
+        if not self.regional:
+            return value
+        b, d = t.box, max(1, round(0.08 * t.box.h))
+        width, height = self.size
+        wide = (max(0, b.x - d), max(0, b.y - d), min(width, b.x + b.w + d), min(height, b.y + b.h + d))
+        again = self.reader.texts.recognize(self.img, [wide])
+        again += self.reader.texts.recognize(self.img, [(b.x, b.y, b.x + b.w, b.y + b.h)], 1.25)
+        votes = [value, *(pure_amount(s) for s, _ in again)]
+        best = max(set(votes), key=votes.count)
+        if best is None or votes.count(best) < 2:
+            self.unsure_bets.append(f"No leo bien {what} ({t.text}).")
+            return value
+        return best
 
     def _known_hero(self) -> None:
         """Lo propio que tenga sitio fijo en el perfil manda sobre lo que se haya encontrado."""
@@ -911,10 +1028,10 @@ class _Table:
             view.hero_stack = (_first_amount(self._inside(profile.hero_stack)) or (None,))[0]
         if profile.hero_bet:
             view.regions["hero_bet"] = [self._area(profile.hero_bet)]
-            view.hero_bet = (_first_amount(self._inside(profile.hero_bet)) or (0.0,))[0]
+            view.hero_bet = self._bet(self._inside(profile.hero_bet), self._area(profile.hero_bet), "tu apuesta")
         if profile.hero_dealer:
             view.regions["hero_dealer"] = [self._area(profile.hero_dealer)]
-            view.hero_dealer = self._marked(profile.hero_dealer)
+            view.hero_dealer = self._marked(profile.hero_dealer) or (self.regional and view.hero_dealer)
 
     def _beside_board(self, back: SeenCard) -> bool:
         """Una carta boca abajo en la fila de las comunes no es de nadie."""
@@ -974,6 +1091,57 @@ class _Table:
                 seats[i].bet = value
                 seats[i].regions["bet"] = t.box
 
+    def _missing_bets(self, seats: list[Seat], fixed: list[SeatRegions], hero: list[Box]) -> None:
+        """Con la mesa calibrada, la apuesta de quien no tiene sitio para ella se busca solo a su alrededor."""
+        who = [i for i, r in enumerate(fixed) if not r.bet]
+        places = [_union(self._areas(seats)[i]) for i in who]
+        if not self.profile.hero_bet and hero:
+            places.append(_union(hero))
+        if not places:
+            return
+        found: list[SeenText] = []
+        for box in places:
+            found += [t for t in self._read_area(_grow(box, box.h, 0.6 * box.h)) if t not in found]
+        used = [*hero, *(b for s in seats for b in s.regions.values())]
+        self._bets([t for t in found if all(_covered(t.box, b) < 0.6 for b in used)], seats, hero, None)
+
+    def _regional_dealer(self, seats: list[Seat], fixed: list[SeatRegions], hero: list[Box]) -> None:
+        """Botón de repartidor con la mesa calibrada, sin mirar toda la imagen en cada lectura.
+
+        No se mueve en toda la mano: si no está en ningún sitio aprendido, se busca en toda la imagen como
+        mucho dos veces por mano, y nunca en tu turno (el seguidor lo deduce de las ciegas). Donde aparezca, se
+        apunta para el perfil y la próxima vez basta con mirar ahí.
+        """
+        view, profile = self.view, self.profile
+        if any(s.dealer for s in seats) or (profile.hero_dealer and self._marked(profile.hero_dealer)):
+            return
+        hand = tuple(view.hole)
+        if len(hand) != 2 or (profile.hero_dealer and all(r.dealer for r in fixed)):
+            return
+        memo = self.reader.dealer_seen
+        fresh = memo is None or memo[0] != hand
+        if fresh or (memo[1] is None and memo[2] < 2):
+            # Si no se vio, se prueba una vez más: puede que aún estuviera llegando a su sitio.
+            if view.my_turn:
+                return
+            tries = 1 if fresh else memo[2] + 1
+            memo = self.reader.dealer_seen = (hand, self._dealer([], seats, hero), tries)
+        box = memo[1]
+        i = None if box is None else self._nearest(box, self._areas(seats), hero, 0.12 * self.size[0])
+        if i is None:
+            return
+        if i < 0:
+            view.hero_dealer = True
+            view.regions["hero_dealer"] = [box]
+            if not profile.hero_dealer:
+                view.learned["hero_dealer"] = profile.to_region(box, self.size, 0.2)
+            return
+        seats[i].dealer = True
+        seats[i].regions["dealer"] = box
+        if not fixed[i].dealer:
+            k = next(k for k, r in enumerate(profile.seats) if r is fixed[i])
+            view.learned[f"seats.{k}.dealer"] = profile.to_region(box, self.size, 0.2)
+
     def _inwards(self, box: Box, area: list[Box]) -> bool:
         """¿Está más cerca del centro de la mesa que el jugador al que pertenece?"""
 
@@ -982,7 +1150,7 @@ class _Table:
 
         return far(box) < min(far(b) for b in area) + 0.25 * box.h
 
-    def _dealer(self, texts: list[SeenText], seats: list[Seat], hero: list[Box]) -> None:
+    def _dealer(self, texts: list[SeenText], seats: list[Seat], hero: list[Box]) -> Box | None:
         """Botón de repartidor. Redondeles hay muchos: el bueno suele llevar una D o la palabra entera."""
         discs, areas = self._everywhere[1], self._areas(seats)
         marks = [SeenCard("D", t.box, 0.9 * t.score) for t in texts if _plain(t.text) in _DEALER]
@@ -992,7 +1160,7 @@ class _Table:
             marks.append(SeenCard("D", d.box, 0.95 if _plain(text) in _DEALER else 0.6 * d.score))
         for d in sorted(marks, key=lambda d: -d.score):
             if d.score < 0.5:
-                return
+                return None
             i = self._nearest(d.box, areas, hero, 0.12 * self.size[0])
             if i is None:
                 continue
@@ -1002,7 +1170,8 @@ class _Table:
             else:
                 seats[i].dealer = True
                 seats[i].regions["dealer"] = d.box
-            return
+            return d.box
+        return None
 
     def _dealer_from_blind(self, texts: list[SeenText], hero: list[Box]) -> None:
         """Sin botón a la vista, reparte el que va justo antes de la ciega pequeña."""
@@ -1076,6 +1245,9 @@ class _Table:
                 say("No sé cuánto cuesta igualar.")
         elif buttons.waiting:
             say("Hay botones, pero todavía no es tu turno.")
+        for note in self.unsure_bets:
+            scores.append(0.5)
+            say(note)
         if view.pot is None:
             say("No encuentro el bote.")
         if view.hero_stack is None:

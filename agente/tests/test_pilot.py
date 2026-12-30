@@ -14,6 +14,7 @@ from farol.storage import Rivals
 def fast(monkeypatch):
     """La app de mentira responde al instante: no hace falta esperar como con una de verdad."""
     monkeypatch.setattr(pilot_module, "PATIENCE", 0.0)
+    monkeypatch.setattr(pilot_module, "STEADY", 0.0)
     monkeypatch.setattr(pilot_module, "SLICE", 0.0)
     monkeypatch.setattr(pilot_module.threading.Event, "wait", lambda self, t=None: self.is_set(), raising=False)
 

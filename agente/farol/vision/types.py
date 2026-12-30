@@ -86,3 +86,7 @@ class TableView:
     texts: list[SeenText] = field(default_factory=list)
     #: Dónde se ha leído lo de la mesa: hole, board, pot, hero_stack, hero_bet, hero_dealer, buttons.
     regions: dict[str, list[Box]] = field(default_factory=dict)
+    #: Con la mesa calibrada, lo leído en cada región del perfil: el texto y dónde está la letra.
+    seen: dict[tuple[float, ...], tuple[str, list[Box]]] = field(default_factory=dict)
+    #: Sitios nuevos que conviene apuntar en el perfil («seats.2.dealer», «hero_bet»…).
+    learned: dict[str, tuple[float, ...]] = field(default_factory=dict)

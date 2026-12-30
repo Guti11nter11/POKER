@@ -97,13 +97,23 @@ def main() -> None:
     parser.add_argument(
         "--leer", type=Path, metavar="CAPTURA", help="enseñar lo que se entiende de una captura y salir"
     )
-    parser.add_argument("--tiempos", action="store_true", help="resumir los tiempos medidos y salir")
+    parser.add_argument(
+        "--tiempos",
+        nargs="?",
+        const="ver",
+        choices=("ver", "borrar"),
+        help="resumir los tiempos medidos y salir; con «borrar», empezar a medir de cero",
+    )
     args = parser.parse_args()
     if args.tiempos:
         from .storage import data_dir
         from .timing import load, report
 
         path = data_dir() / "registro" / "tiempos.jsonl"
+        if args.tiempos == "borrar":
+            path.unlink(missing_ok=True)
+            print("Tiempos borrados. Lo que juegues a partir de ahora se mide desde cero.")
+            return
         print(report(load(path)))
         print(f"\n(Archivo: {path})")
         return

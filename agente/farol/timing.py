@@ -33,8 +33,18 @@ NAMES = {
 #: Contadores que se suman por minuto.
 COUNTS = {
     "lecturas": "lecturas completas",
-    "lecturas_fuera": "lecturas por cambios solo fuera de las regiones",
+    "lecturas_evitadas": "capturas distintas sin cambios en las regiones (no se releen)",
     "muestras": "simulaciones del motor",
+}
+#: Contadores que se enseñan en total: turnos propios y los que acabaron sin consejo, por el motivo.
+TOTALS = {
+    "turnos": "turnos tuyos",
+    "sin_consejo": "turnos sin consejo confirmado",
+    "sin_consejo_lectura": "  porque la lectura no era segura",
+    "sin_consejo_duda": "  porque la mano reconstruida tenía dudas",
+    "sin_consejo_no_cuadra": "  porque lo que se veía no cuadraba",
+    "sin_consejo_seguidor": "  porque no se entendía la mano",
+    "sin_consejo_pensando": "  porque aún se estaba pensando",
 }
 _EMPTY = contextlib.nullcontext()
 
@@ -135,7 +145,12 @@ def summary(lines: list[dict]) -> dict:
         for k, v in times.items()
         if v
     }
-    return {"minutos": minutes, "fases": phases, "por_minuto": {k: v / minutes for k, v in counts.items()}}
+    return {
+        "minutos": minutes,
+        "fases": phases,
+        "por_minuto": {k: v / minutes for k, v in counts.items()},
+        "totales": dict(counts),
+    }
 
 
 def report(lines: list[dict]) -> str:
@@ -155,6 +170,10 @@ def report(lines: list[dict]) -> str:
     out.append("")
     for k, label in COUNTS.items():
         out.append(f"{label} por minuto: {s['por_minuto'].get(k, 0):.0f}")
+    out.append("")
+    for k, label in TOTALS.items():
+        if k in ("turnos", "sin_consejo") or s["totales"].get(k):
+            out.append(f"{label}: {s['totales'].get(k, 0):.0f}")
     return "\n".join(out)
 
 
