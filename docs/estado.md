@@ -132,7 +132,18 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     leen mal.
   - Una vez salió «Lo que se ve no cuadra con ninguna forma de jugar la mano» (seguidor), probablemente por
     las apuestas mal leídas.
-  - Hay que preguntarle (o comprobar) en qué unidad están las apuestas: ¿«c» son céntimos?
+  - Unidades: según el usuario, no son céntimos. A veces la apuesta lleva «c» y a veces solo un número, según
+    cuántas fichas haya. El lector tiene que aceptar las dos formas («16», «6 c») como la misma cantidad.
+- **Segunda medición (47 min acumulados, mezcla la versión anterior y la calibrada: el archivo no se vacía):**
+  - Las lecturas completas siguen tardando 1,15 s, y en las 787 se buscan cartas (0,62 s) y textos
+    (0,51 s) en toda la imagen, incluso con la mesa calibrada. Con perfil, `known` exige zona de cartas
+    en todos los asientos, y el texto global se busca siempre. **El paso 4 es lo que más tiempo quita.**
+  - En 47 turnos solo hubo 4 consejos provisionales (mediana 3,2 s; p90 9,2 s) y 3 confirmados (mediana 5,8 s).
+    La causa probable: el seguidor da duda (≥ 1) o «no cuadra» por las apuestas mal leídas. Entonces se espera
+    la paciencia (2 s) y cada espera es otra lectura completa de 1,1 s. **Leer bien las apuestas, y saber de
+    quién es cada una, es tan importante como la velocidad.**
+  - Hacen falta una forma de vaciar los tiempos antes de medir (por ejemplo `INICIAR.bat --tiempos borrar`) y un
+    contador de turnos sin consejo, con su motivo (duda, no cuadra, lectura insegura).
 - **Pendiente:** pasos 3 y 4 (dejar de releer por el reloj y leer solo las regiones), 5 (candado del
   historial), 6 y 8–9.
 
