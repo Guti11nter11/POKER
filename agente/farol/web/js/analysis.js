@@ -58,7 +58,9 @@ function heading() {
       note.hidden = !extra;
       count.textContent = busy
         ? `Estimación provisional · ${plural(result.samples, 'mano', 'manos')}; afinando`
-        : `${plural(result.samples, 'mano simulada', 'manos simuladas')}`;
+        : !result.settled
+          ? `Estimación con incertidumbre · ${plural(result.samples, 'mano simulada', 'manos simuladas')}`
+          : `${plural(result.samples, 'mano simulada', 'manos simuladas')}`;
       count.classList.toggle('en-marcha', busy);
     },
   };
