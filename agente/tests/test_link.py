@@ -131,7 +131,7 @@ def test_explains_what_is_wrong(link, changes, message):
 
 def test_accepts_a_well_formed_raise(link):
     link.receive(hand(actions=["r40"]))
-    assert link.state["situation"]["hand"]["actions"] == ["r40"]
+    assert link._hand["actions"] == ["r40"]
 
 
 def test_page_address():
