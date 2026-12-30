@@ -201,6 +201,35 @@ fn keeps_simulating_the_same_spot() {
 }
 
 #[test]
+fn changing_style_or_board_pool_resets_accumulated_samples() {
+    let h = hand(&[2000; 4], 0, "As Ks", "Kh 7d 2c", "r60 c f c x x");
+    let think = |style: Value, boards: usize| {
+        ask(json!({
+            "op": "think",
+            "hand": h,
+            "opts": {
+                "samples": 1000,
+                "seed": 7,
+                "more": true,
+                "style": style,
+                "boards": boards
+            }
+        })).unwrap()
+    };
+
+    let first = think(json!({}), 60);
+    assert_eq!(first["samples"], 1000);
+
+    // Un estilo distinto no debe heredar opciones descartadas con el estilo anterior.
+    let bolder = think(json!({ "risk": 2 }), 60);
+    assert_eq!(bolder["samples"], 1000);
+
+    // Tampoco se deben mezclar muestras generadas con reservas de tableros distintas.
+    let more_boards = think(json!({ "risk": 2 }), 120);
+    assert_eq!(more_boards["samples"], 1000);
+}
+
+#[test]
 fn says_how_it_is_going_between_turns() {
     // Turno de otro: no hay nada que decidir, pero sí cómo va la mano y un ejemplo de lo simulado.
     let d = decide(hand(&[2000; 3], 0, "As Ad", "Kh 7d 2c", "r60 c c"));
