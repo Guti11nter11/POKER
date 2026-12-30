@@ -365,7 +365,13 @@ class TextReader:
         pil = Image.fromarray(img)
         out = [_Line("", (), ())] * len(boxes)
         todo = []
+        height, width = img.shape[:2]
         for i, (x0, y0, x1, y1) in enumerate(boxes):
+            # Una caja que se sale de la imagen (un texto pegado al borde) se recorta al borde.
+            x0, x1 = max(0, min(x0, width - 1)), max(1, min(x1, width))
+            y0, y1 = max(0, min(y0, height - 1)), max(1, min(y1, height))
+            if x1 <= x0 or y1 <= y0:
+                continue
             w = int(np.clip(round((x1 - x0) * stretch * _LINE / max(1, y1 - y0)), 16, 2400))
             line = np.asarray(pil.resize((w, _LINE), Image.BICUBIC, box=(x0, y0, x1, y1)))
             key = (line.tobytes(), w)

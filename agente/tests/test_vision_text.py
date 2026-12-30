@@ -132,3 +132,14 @@ def test_same_line_reads_the_same_in_any_company(reader, screen):
     apart = [TextReader().recognize(screen, [b])[0] for b in boxes]
     assert [t for t, _ in together] == [t for t, _ in apart]
     assert [s for _, s in together] == pytest.approx([s for _, s in apart], abs=1e-3)
+
+
+def test_box_past_the_edge_does_not_break():
+    """Una caja que se sale de la captura no tumba al piloto (pasó en Windows con un texto en el borde)."""
+    import numpy as np
+
+    from farol.vision.text import TextReader
+
+    img = np.full((80, 200, 3), 30, np.uint8)
+    got = TextReader().recognize(img, [(150, 40, 260, 95), (-10, -5, 20, 10), (300, 300, 320, 320)])
+    assert len(got) == 3
