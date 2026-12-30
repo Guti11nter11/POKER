@@ -50,7 +50,7 @@ Inspección y cambios en la rama `farol/mejoras-rapidez-interfaz`:
 - No se han reducido las simulaciones por tanda, los umbrales de confianza visual ni se ha cambiado la estrategia del motor.
 
 Validación pendiente:
-1. Ejecutar y completar GitHub Actions en Windows con la última revisión de esta rama. Una primera ejecución detectó una prueba visual dependiente de la velocidad del runner; se ha cambiado a esperar de forma acotada las actualizaciones. Otra ejecución detectó una carrera durante la limpieza de procesos, ahora tratada como limpieza no fatal.
+1. **Windows CI ya aprobada**: ejecución 23 sobre el commit `6651adb`, con 161 pruebas aprobadas y 2 omitidas. Repetirla tras futuros cambios de código.
 2. Probar con la aplicación privada real y participantes informados: medir desde cada cambio de estado hasta la primera estimación y hasta `settled`; registrar mediana, percentil 95 y casos en los que cambia la acción.
 3. Confirmar que el programador de la página envía la mano completa y en orden, espera cada envío, solo incluye las cartas del héroe y mantiene visible el aviso a todos.
 4. Si el primer consejo provisional cambia con frecuencia, revisar el tamaño inicial de muestra y la estabilidad estadística; no ocultar la incertidumbre para aparentar rapidez.
@@ -76,7 +76,7 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
 
 ### Próximos pasos de validación
 
-1. Ejecutar y completar la CI de Windows sobre la rama de corrección.
+1. Repetir la CI de Windows después de cualquier cambio de código.
 2. Probar capturas de la aplicación privada, con nombres ocultos si se desea: turno del héroe con botones, cartas comunitarias y apuestas visibles.
 3. Medir por separado captura, detección de texto, detección de cartas, reconstrucción de acciones, cálculo y renderizado; registrar mediana y percentil 95.
 4. Diseñar una calibración guiada que permita confirmar cada región y guardar el perfil solo después de comprobarlo.
@@ -97,11 +97,10 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
 
 - **La página nueva no se ha abierto todavía en el navegador**: puede tener fallos. Archivos cambiados:
   `analysis.js`, `live.js`, `practice.js`, `advisor.js`, `mode.js`, `app.js`, `index.html`, `farol.css`.
-- `test_pilot.py` contiene pruebas de manos completas y de recomendaciones progresivas; todavía falta ejecutar
-  la suite Python/Windows sobre la rama de corrección y resolver cualquier fallo que aparezca.
-- La arquitectura de visión ya se ha revisado (`table.py`, `cards.py`, `text.py`, `profile.py`, `screen.py`).
-  Falta ejecutar `test_vision_*.py` sobre la rama de corrección y validar el lector con capturas reales; mantener
-  `MIN_CONFIDENCE = 0.8` hasta disponer de datos para calibrarlo.
+- La suite Python de la rama de corrección pasó en Windows: 161 pruebas aprobadas y 2 omitidas, incluidas las pruebas
+  sintéticas del piloto y la visión. Esas pruebas no sustituyen capturas de la aplicación privada real.
+- La arquitectura de visión se ha revisado (`table.py`, `cards.py`, `text.py`, `profile.py`, `screen.py`);
+  falta validar el lector con capturas reales. Mantener `MIN_CONFIDENCE = 0.8` hasta disponer de datos para calibrarlo.
 - `Follower.acted()` ya crea una copia de la mano antes de añadir la acción; el aviso antiguo sobre mutar el objeto enviado está resuelto.
 - No se ha probado en el Windows real del usuario ni con la aplicación privada de su amigo. La rama ya incluye `.github/workflows/windows.yml`, que hace una comprobación automatizada en Windows, pero eso no sustituye la prueba con su mesa real.
 
@@ -157,10 +156,7 @@ Está probando la lectura visual local de esa aplicación privada porque el amig
 Todos los participantes conocen y aceptan el uso de Farol. Sigue en pie la decisión de probar primero la
 conexión documentada y, como alternativa, la visión local restringida a esa aplicación.
 
-**Hecho: conexión con la página del amigo** (`link.py`, `POST /api/mesa`, instrucciones en `docs/conexion.md`). La
-página manda la mano; exige `help_shown: true` (todos ven que juega con ayuda) y rechaza cartas ajenas. La sección
-«En directo» aconseja y comenta la última jugada. Probado con `herramientas/pagina_amigo.py`, no con la página
-real. Falta que el amigo la conecte y **el paso 6, para que el usuario pueda abrir el programa en su ordenador**.
+**Hecho: conexión estructurada disponible como integración alternativa** (`link.py`, `POST /api/mesa`, instrucciones en `docs/conexion.md`). Exige `help_shown: true` (todos ven que juega con ayuda) y rechaza cartas ajenas. Está probada con `herramientas/pagina_amigo.py`, no con la aplicación privada real; ahora no es la ruta activa porque el amigo no puede integrar el envío.
 
 5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
    (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).
