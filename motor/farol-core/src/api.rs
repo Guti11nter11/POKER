@@ -405,7 +405,11 @@ fn reasons(d: &Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Valu
     let best = &d.choices[d.best];
     let mut out = vec![standing(d.equity, made, s, opps.len())];
     if d.to_call > 0 {
-        let cmp = if d.equity >= odds { "Tienes más de lo necesario" } else { "No llegas a lo necesario" };
+        let cmp = match (d.equity >= odds, best.act) {
+            (true, _) => "Tienes más de lo necesario",
+            (false, Act::Call) => "Aun así compensa: algunos se retirarán y después puedes ganar más",
+            _ => "No llegas a lo necesario",
+        };
         out.push(format!("Para que pagar salga a cuenta hace falta ganar el {}. {cmp}.", pct(odds)));
     }
     let by = |k: fn(&Act) -> bool| d.choices.iter().filter(|c| k(&c.act)).max_by(|a, b| a.ev.total_cmp(&b.ev));

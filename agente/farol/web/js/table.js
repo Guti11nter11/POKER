@@ -52,7 +52,12 @@ export class Table {
     return Array.from({ length: count }, (_, i) => {
       const t = (i + 0.5) * step;
       if (t < side) return { x: mx, y: bottom - t, dx: narrow ? 62 : 104, dy: 0 };
-      if (t < side + across) return { x: mx + t - side, y: top, dx: 0, dy: narrow ? 72 : 90 };
+      if (t < side + across) {
+        const x = mx + t - side;
+        // Con poca altura, la apuesta de quien está justo encima del bote se aparta para no taparlo.
+        const low = !narrow && height < 560 && Math.abs(x - width / 2) < 90;
+        return { x, y: top, dx: low ? 92 : 0, dy: narrow ? 72 : 90 };
+      }
       return { x: width - mx, y: top + t - side - across, dx: narrow ? -62 : -104, dy: 0 };
     });
   }

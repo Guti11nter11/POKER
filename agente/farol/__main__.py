@@ -19,7 +19,7 @@ async def _run(port: int, browser: bool) -> None:
     url = f"http://127.0.0.1:{port}/"
     print(f"Farol está en marcha: {url}\nDeja esta ventana abierta. Para cerrarlo, pulsa Ctrl+C.")
     if browser:
-        webbrowser.open(f"{url}#piloto")
+        webbrowser.open(f"{url}#directo")
     try:
         await asyncio.Event().wait()
     finally:

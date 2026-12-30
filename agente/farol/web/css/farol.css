@@ -436,6 +436,7 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 @media (max-width: 480px) {
   .fila-farol { gap: 0; }
   .fila-farol .discreto { padding: 0 7px; white-space: nowrap; }
+  .fila-farol .deshacer { margin-inline-start: -7px; }
   .interruptor { gap: 9px; }
   .cabecera { padding: 4px 6px 4px 12px; gap: 8px; }
   .marca span { display: none; }

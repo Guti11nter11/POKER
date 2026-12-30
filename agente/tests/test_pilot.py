@@ -118,6 +118,8 @@ def test_plays_hands_by_itself(brain, tmp_path, players):
     assert source.app.hands >= start + 15
     assert len(source.clicks) >= 15
     # Las cuentas del piloto cuadran con las fichas de verdad, aunque se haya arruinado por el camino.
+    # Se deja de jugar para que dé por acabada la última mano sin meterse en la siguiente.
+    pilot.options.play = False
     pilot.tick()
     pilot.tick()
     assert len(hands) == len(source.shown) - 1
