@@ -72,7 +72,7 @@ def main() -> None:
     if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
         # La consola de Windows no siempre habla UTF-8.
         sys.stdout.reconfigure(errors="replace")
-    parser = argparse.ArgumentParser(prog="farol", description="Agente de Texas Hold'em: mira la mesa, decide y juega.")
+    parser = argparse.ArgumentParser(prog="farol", description="Asistente de Texas Hold’em: analiza la mesa y recomienda; quien juega eres tú.")
     parser.add_argument("--puerto", type=int, default=8787, help="puerto de la página (8787)")
     parser.add_argument("--sin-navegador", action="store_true", help="no abrir el navegador")
     parser.add_argument(
