@@ -118,9 +118,11 @@ function options({ choices }) {
   const rows = new Map(byButton(choices).map((c) => {
     const ui = {
       zero: el('span', { class: 'cero' }), value: el('span', { class: 'valor' }), margin: el('span', { class: 'margen' }),
-      number: el('td', { class: 'numero' }), mine: el('small', { hidden: true }, 'Tu jugada'),
+      number: el('td', { class: 'numero' }),
+      best: el('small', { class: 'recomendada-texto', hidden: true }, 'Recomendada'),
+      mine: el('small', { hidden: true }, 'Tu jugada'),
     };
-    ui.row = el('tr', {}, el('th', { scope: 'row' }, c.label, ui.mine), el('td', { class: 'barra' }, ui.zero, ui.value, ui.margin), ui.number);
+    ui.row = el('tr', {}, el('th', { scope: 'row' }, c.label, ui.best, ui.mine), el('td', { class: 'barra' }, ui.zero, ui.value, ui.margin), ui.number);
     return [c.action, ui];
   }));
   return {
@@ -136,6 +138,7 @@ function options({ choices }) {
         const ui = rows.get(c.action);
         const error = 2 * c.error_bb;
         ui.row.classList.toggle('mejor', c.best);
+        ui.best.hidden = !c.best;
         ui.mine.hidden = c.action !== chosen;
         ui.zero.style.left = `${at(0)}%`;
         ui.value.classList.toggle('pierde', c.ev_bb < 0);
