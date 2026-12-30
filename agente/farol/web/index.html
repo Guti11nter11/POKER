@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Farol</title>
-<meta name="claude:search" content="Agente de Texas Hold'em llamado Farol. En manual te recomienda qué hacer en tu partida y clicas tú; en automático clica él. Enseña en directo las simulaciones y por qué elige cada jugada. También hay mesa libre, duelo y torneo contra la máquina, y un modo para contarle una mano. Mesa ovalada con aro azul y una luz que señala a quien tiene el turno. Entrenador de póker, solver, simulador, asesor.">
+<meta name="claude:search" content="Agente de Texas Hold'em llamado Farol. Te recomienda qué hacer en tu partida; juegas siempre tú. Enseña en directo las simulaciones y por qué elige cada jugada. También hay mesa libre, duelo y torneo contra la máquina, y un modo para contarle una mano. Mesa ovalada con aro azul y una luz que señala a quien tiene el turno. Entrenador de póker, solver, simulador, asesor.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#070b10">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230d2530'/%3E%3Cpath d='M7.5 8 12 4.6 16.5 8zM8 9h8l1.5 8h-11zM6 18h12v2H6z' fill='%23ffd58a'/%3E%3C/svg%3E">
@@ -45,10 +45,8 @@
       <div class="mandos">
         <p class="estado" hidden></p>
         <div class="acciones"></div>
-        <div class="al-mando" hidden></div>
         <button type="button" class="siguiente" hidden>Siguiente mano</button>
         <div class="fila-farol">
-          <label class="interruptor"><input type="checkbox" role="switch" id="farol-mesa"><span class="palanca"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-farol"/></svg></span><span>Juega Farol</span></label>
           <button type="button" class="consejo discreto">¿Qué haría?</button>
           <button type="button" class="ajustes discreto" aria-label="Ajustes del juego"><svg class="icono" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ajustes"/></svg></button>
         </div>

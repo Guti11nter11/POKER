@@ -1,11 +1,11 @@
-// «Jugar»: tú contra la máquina, con el Farol jugando por ti cuando lo enciendes. Hay mesa libre,
+// «Jugar»: tú contra la máquina, con los consejos de Farol cuando los quieras. Hay mesa libre,
 // duelo contra Farol y torneo con ciegas que suben.
 
 import { ActionBar } from './actions.js';
 import { style, styleBar } from './style.js';
 import { Analysis, judge } from './analysis.js';
 import { Log } from './log.js';
-import { $, el, money, openDialog, plural, randomSeed, signed, store, wait } from './util.js';
+import { $, el, money, openDialog, plural, randomSeed, store, wait } from './util.js';
 
 export const STYLES = {
   amigo: ['Normal', 'Juega como un amigo cualquiera'],
@@ -36,7 +36,6 @@ export class Practice {
   #settings; #results; #known;
   /** Partida en curso: jugadores sentados (el primero eres tú), botón, manos jugadas y cuántos empezaron. */
   #game = null;
-  #farol = false;
   #run = 0;
   #active = false;
   #wake = [];
@@ -49,8 +48,8 @@ export class Practice {
     this.#brain = brain;
     this.#table = table;
     this.#ui = {
-      root, games: $('.juegos', root), state: $('.estado', root), actions: $('.acciones', root), pilot: $('.al-mando', root), next: $('.siguiente', root),
-      toggle: $('.interruptor input', root), ask: $('.consejo', root), thinking: $('.pensar', root), settings: $('.ajustes', root),
+      root, games: $('.juegos', root), state: $('.estado', root), actions: $('.acciones', root), next: $('.siguiente', root),
+      ask: $('.consejo', root), thinking: $('.pensar', root), settings: $('.ajustes', root),
     };
     $('.mandos', root).append(styleBar());
     style.watch(() => this.#restyle());
@@ -61,7 +60,6 @@ export class Practice {
     this.#settings = { ...DEFAULTS, ...store.get('mesa.ajustes', {}) };
     this.#results = store.get('mesa.resultados', []);
     this.#known = store.get('mesa.rivales', {});
-    this.#ui.toggle.addEventListener('change', () => this.setFarol(this.#ui.toggle.checked));
     this.#ui.ask.addEventListener('click', () => this.#showAdvice());
     this.#ui.next.addEventListener('click', () => this.#ring('next'));
     this.#ui.settings.addEventListener('click', () => this.#openSettings());
@@ -94,34 +92,6 @@ export class Practice {
     if (active && !this.#run) this.#start();
   }
 
-  setFarol(on) {
-    this.#farol = on;
-    this.#ui.toggle.checked = on;
-    this.#ui.root.classList.toggle('encendido', on);
-    this.#ui.ask.hidden = on;
-    this.#drawPilot();
-    if (on) {
-      if (!this.#game.over) this.#ring('next');
-      this.#ring('farol');
-    } else if (!this.#settings.always) {
-      this.#stopStudy();
-    }
-  }
-
-  /** Con el Farol encendido, donde estaban los botones se ve cómo va y a qué ritmo juega. */
-  #drawPilot() {
-    this.#ui.pilot.hidden = !this.#farol;
-    if (!this.#farol) return;
-    const own = this.#results.filter((r) => r[1]).map((r) => r[0]);
-    const total = own.reduce((a, b) => a + b, 0);
-    this.#ui.pilot.replaceChildren(
-      el('p', {}, el('b', {}, 'Farol juega por ti. '), this.#kind === 'mesa' && own.length ? `Lleva ${plural(own.length, 'mano', 'manos')} y ${signed(total)} ciegas.` : ''),
-      el('div', { class: 'ritmo', role: 'group', 'aria-label': 'Ritmo' }, PACES.map(([key, name]) => el('button', {
-        type: 'button', 'aria-pressed': String(key === this.#settings.pace),
-        onclick: () => { this.#settings.pace = key; store.set('mesa.ajustes', this.#settings); this.#drawPilot(); },
-      }, name))));
-  }
-
   #drawGames() {
     this.#ui.games.replaceChildren(...Object.entries(GAMES).map(([key, { name }]) => el('button', {
       type: 'button', 'aria-pressed': String(key === this.#kind), onclick: () => key !== this.#kind && this.#change(key),
@@ -135,10 +105,6 @@ export class Practice {
     this.#sit(store.get(`juego.${game}`, null));
     this.#drawGames();
     this.#start();
-  }
-
-  snapshot() {
-    return { farol: this.#farol };
   }
 
   forgetRivals() {
@@ -174,7 +140,7 @@ export class Practice {
     this.#bar.clear();
     this.#stopStudy();
     this.#ui.next.hidden = true;
-    if (!this.#farol) this.#sheet.replace(...idle());
+    this.#sheet.replace(...idle());
     this.#loop(run).catch((error) => {
       if (run !== this.#run) return;
       this.#sheet.replace(el('h2', {}, 'La mesa se ha parado'), el('p', {}, `${error.message}. Pulsa «Siguiente mano» para repartir otra vez.`));
@@ -189,9 +155,8 @@ export class Practice {
       if (run !== this.#run) return;
       const { over } = this.#game;
       this.#ui.next.textContent = over ? GAMES[this.#kind].again : 'Siguiente mano';
-      this.#ui.next.hidden = this.#farol && !over;
-      const auto = this.#farol && !over ? wait(400 + 2 * PACE[this.#settings.pace]) : new Promise(() => {});
-      await Promise.race([auto, this.#until('next')]);
+      this.#ui.next.hidden = false;
+      await this.#until('next');
       if (run !== this.#run) return;
       this.#ui.next.hidden = true;
       if (over) this.#sit(null);
@@ -261,7 +226,7 @@ export class Practice {
       const action = p === 0 ? await this.#myTurn(run) : await this.#botTurn(p, quick ? 60 : PACE[this.#settings.pace], run);
       if (run !== this.#run) return;
       this.#record(p, action);
-      if (p === 0 && action === 'f' && !this.#farol) quick = true;
+      if (p === 0 && action === 'f') quick = true;
       this.#hand.actions.push(action);
       this.#view = await this.#brain.view(this.#hand);
     }
@@ -291,14 +256,13 @@ export class Practice {
     const { style } = this.#game.players[p];
     const pause = this.#pause(delay * (0.6 + 0.8 * Math.random()), run);
     // Mientras juegan los demás, el análisis sigue: cómo va la mano y qué pueden llevar.
-    if ((this.#farol || this.#settings.always) && delay > 100 && !this.#view.players[0].folded) this.#think(delay, { title: 'Esperando tu turno' });
+    if (this.#settings.always && delay > 100 && !this.#view.players[0].folded) this.#think(delay, { title: 'Esperando tu turno' });
     const { action } = await this.#brain.call('bot', { hand: this.#seenBy(p), style, seed: randomSeed(), samples: 4000 });
     await pause;
     return action;
   }
 
   async #myTurn(run) {
-    if (this.#farol) return this.#farolTurn(run);
     const { always, comment, pace } = this.#settings;
     const chosen = this.#bar.ask(this.#view, this.#hand.bb / 2);
     this.#stopStudy();
@@ -306,25 +270,10 @@ export class Practice {
       const study = this.#think(Math.max(1200, PACE[pace]), {}, always);
       if (always) study.result.then((r) => this.#study === study && !study.stop.signal.aborted && this.#bar.suggest(r.action));
     }
-    const action = await Promise.race([chosen, this.#until('farol').then(() => null)]);
+    const action = await chosen;
     if (run !== this.#run) return 'f';
-    if (action === null) {
-      this.#bar.clear();
-      return this.#farolTurn(run);
-    }
     if (comment && this.#study.result) this.#comment(this.#study.result, action);
     return action;
-  }
-
-  async #farolTurn(run) {
-    const started = performance.now();
-    const pace = PACE[this.#settings.pace];
-    const decision = await this.#think(pace * 1.2).result;
-    if (run !== this.#run) return 'f';
-    this.#notes[0] = decision.label;
-    this.#draw(0);
-    await this.#pause(pace * 1.6 - (performance.now() - started), run);
-    return decision.action;
   }
 
   // --- Lo que piensa Farol ----------------------------------------------------------------------
@@ -347,7 +296,7 @@ export class Practice {
 
   /** Ha cambiado la manera de jugar: si se estaba enseñando un consejo, se vuelve a pensar. */
   #restyle() {
-    if (this.#farol || !this.#study.visible || !this.#study.result || this.#view?.over || this.#view?.to_act !== 0) return;
+    if (!this.#study.visible || !this.#study.result || this.#view?.over || this.#view?.to_act !== 0) return;
     const study = this.#think(1200);
     study.result.then((r) => { if (this.#study === study && !study.stop.signal.aborted) this.#bar.suggest(r.action); }, () => {});
   }
@@ -373,7 +322,7 @@ export class Practice {
   async #comment(advice, action) {
     const decision = await advice;
     const verdict = judge(decision, action);
-    if (verdict && !this.#farol) this.#sheet.show(decision, { chosen: verdict.choice, comment: verdict.text, title: `Farol: ${decision.label.toLowerCase()}` });
+    if (verdict) this.#sheet.show(decision, { chosen: verdict.choice, comment: verdict.text, title: `Farol: ${decision.label.toLowerCase()}` });
   }
 
   /** La mano tal como la ve un jugador: sus cartas y las que ya están en la mesa, nada más. */
@@ -413,15 +362,14 @@ export class Practice {
     if (end) this.#log.add(end);
     if (this.#kind === 'mesa') {
       const net = v.players[0].won - v.players[0].paid;
-      this.#results.push([Math.round((net / bb) * 100) / 100, this.#farol ? 1 : 0]);
+      this.#results.push([Math.round((net / bb) * 100) / 100, 0]);
       if (this.#results.length > HISTORY_LIMIT) this.#results.splice(0, this.#results.length - HISTORY_LIMIT);
       store.set('mesa.resultados', this.#results);
     }
     await this.#learn(reveal);
     store.set(`juego.${this.#kind}`, game);
-    this.#drawPilot();
     this.onResult();
-    if (!this.#settings.comment && !this.#farol && !this.#settings.always) this.#sheet.replace(...idle());
+    if (!this.#settings.comment && !this.#settings.always) this.#sheet.replace(...idle());
   }
 
   /** Quita de la mesa a quien se ha quedado sin fichas. Devuelve el desenlace si el juego ha terminado. */
@@ -434,7 +382,7 @@ export class Practice {
     const place = game.players[0].stack > 0 ? 1 : alive + 1 + game.players.filter((p, i) => p.stack <= 0 && start(i) > start(0)).length;
     game.over = game.players[0].stack <= 0 || alive === 1;
     if (game.over) {
-      store.set('juegos.terminados', [...this.finished, { game: this.#kind, place, of: game.of, farol: this.#farol ? 1 : 0 }].slice(-HISTORY_LIMIT));
+      store.set('juegos.terminados', [...this.finished, { game: this.#kind, place, of: game.of, farol: 0 }].slice(-HISTORY_LIMIT));
       return place === 1 ? won : lost(place, game.of);
     }
     // El botón se queda en el último jugador que sigue sentado antes de donde estaba.

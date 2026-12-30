@@ -4,10 +4,9 @@
 
 - Un agente que juegue por él al Texas Hold'em en la app que usa con sus amigos, en el ordenador «sí o sí».
   No sabe cómo se llama la app. No quiere una página para jugar con sus amigos.
-- Dos modos: **Manual** (Farol recomienda y clica él; es el que más usará y el de partida) y
-  **Automático** (clica Farol).
-- Una página nuestra donde se vea la simulación y el análisis en directo, con un botón
-  **«Ya estoy sentado»** y otro para manual o automático.
+- **Solo recomendaciones** (30-12: pidió quitar el modo automático; está quitado del todo). Él juega en una
+  pantalla y en la otra ve qué haría Farol y si lo que ha hecho estaba bien. Quiere aprender mientras juega.
+- Una página nuestra con el análisis en directo y un botón **«Ya estoy sentado»**.
 - **Nuevo: una barra para elegir su manera de jugar.** De serie, «Estándar», que tiene que ser la perfecta.
   Según cómo se sienta ese día, más riesgo o más seguridad, y las opciones extra que convengan.
 - Extra: juegos contra la máquina para cuando se aburra.
@@ -79,11 +78,13 @@ mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atre
 
 ### POKER 3
 
-**Mesa privada: descartada.** El usuario ha confirmado que no la quiere (no se escribió nada): ya juega en la
-página que hizo su amigo programador. Pide consejo en directo en su segunda pantalla leyendo esa página; sigue
-en pie la «Decisión sobre la parte en directo». Opciones ofrecidas, a falta de que elija:
-- Repaso al terminar de jugar: qué hizo bien, qué mal y cuál era la mejor jugada, mano a mano.
-- Que el amigo conecte su página con Farol y que todos en la mesa vean quién juega con ayuda.
+**Mesa privada: descartada**, no la quiere: juega en la página que hizo su amigo programador. Dice que todos los
+jugadores saben que usará Farol y están de acuerdo. Sigue en pie la «Decisión sobre la parte en directo».
+
+**Hecho: conexión con la página del amigo** (`link.py`, `POST /api/mesa`, instrucciones en `docs/conexion.md`). La
+página manda la mano; exige `help_shown: true` (todos ven que juega con ayuda) y rechaza cartas ajenas. La sección
+«En directo» aconseja y comenta la última jugada. Probado con `herramientas/pagina_amigo.py`, no con la página
+real. Falta que el amigo la conecte y **el paso 6, para que el usuario pueda abrir el programa en su ordenador**.
 
 5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
    (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).

@@ -1,4 +1,4 @@
-"""Las fuentes de imagen y clics, con un móvil de mentira que responde como el `adb` de verdad."""
+"""Las fuentes de imagen, con un móvil de mentira que responde como el `adb` de verdad."""
 
 import io
 import sys
@@ -19,10 +19,10 @@ with open(here / "ordenes.txt", "a") as f:
 if args[0] == "devices":
     print("List of devices attached")
     print((here / "moviles.txt").read_text())
-elif "screencap" in args:
-    sys.stdout.buffer.write((here / "pantalla.png").read_bytes())
 elif (here / "error.txt").exists():
     sys.exit((here / "error.txt").read_text())
+elif "screencap" in args:
+    sys.stdout.buffer.write((here / "pantalla.png").read_bytes())
 """
 
 
@@ -40,7 +40,6 @@ def phone(tmp_path, monkeypatch):
     Image.fromarray(img).save(out, "PNG")
     (tmp_path / "pantalla.png").write_bytes(out.getvalue())
     monkeypatch.setattr(screen, "_adb_path", lambda: str(adb))
-    monkeypatch.setattr(screen.time, "sleep", lambda s: None)
     return tmp_path
 
 
@@ -48,22 +47,12 @@ def orders(phone):
     return [line for line in (phone / "ordenes.txt").read_text().splitlines() if not line.startswith("devices")]
 
 
-def test_phone_sees_and_touches(phone):
+def test_phone_sees(phone):
     source = open_source({"kind": "android"})
     assert source.name == "Galaxy A52"
     img = source.grab()
     assert img.shape == (40, 20, 3) and tuple(img[5, 7]) == (10, 200, 30)
-    source.click(100.4, 250.6)
-    source.drag((10, 20), (110, 20))
-    source.type_text(50, 60, "1250 fichas")
-    assert orders(phone) == [
-        "-s R58N123 exec-out screencap -p",
-        "-s R58N123 shell input tap 100 251",
-        "-s R58N123 shell input swipe 10 20 110 20 300",
-        "-s R58N123 shell input tap 50 60",
-        "-s R58N123 shell input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 12,
-        "-s R58N123 shell input text 1250",
-    ]
+    assert orders(phone) == ["-s R58N123 exec-out screencap -p"]
 
 
 def test_phone_problems_are_explained(phone):
@@ -77,10 +66,11 @@ def test_phone_problems_are_explained(phone):
     assert source.name == "Dos"
     (phone / "error.txt").write_text("error: device unauthorized.")
     with pytest.raises(SourceError, match="permiso para la depuración"):
-        source.click(1, 1)
+        source.grab()
     (phone / "error.txt").write_text("adb: device 'B2' not found")
     with pytest.raises(SourceError, match="No encuentro el móvil"):
-        source.click(1, 1)
+        source.grab()
+    (phone / "error.txt").unlink()
     (phone / "pantalla.png").write_bytes(b"")
     with pytest.raises(SourceError, match="desbloquéalo"):
         source.grab()

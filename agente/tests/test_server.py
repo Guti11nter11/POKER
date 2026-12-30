@@ -77,7 +77,7 @@ async def until(ws, wanted, seconds=10):
     return await asyncio.wait_for(read(), seconds)
 
 
-def test_plays_from_the_page(brain, tmp_path, monkeypatch):
+def test_advises_from_the_page(brain, tmp_path, monkeypatch):
     source = FakeSource(FakeApp(brain, 4, seed=8))
     source.advance()
     monkeypatch.setattr(service_module, "open_source", lambda settings: source)
@@ -86,24 +86,17 @@ def test_plays_from_the_page(brain, tmp_path, monkeypatch):
         def interpret(self, img, profile):
             return source.interpret(img)
 
-    async def scenario(http, service, _port):
+    async def scenario(http, _service, _port):
         ws = await http.ws_connect("/api/ws")
         first = await until(ws, lambda m: m["type"] == "estado")
         assert not first["running"]
-        await ws.send_json({"do": "ajustes", "settings": {"blinds": [10, 20], "margin": 0}})
+        await ws.send_json({"do": "ajustes", "settings": {"blinds": [10, 20], "source": {"kind": "pantalla"}}})
         assert (await until(ws, lambda m: m["type"] == "estado"))["settings"]["blinds"] == [10, 20]
         await ws.send_json({"do": "empezar"})
         advice = await until(ws, lambda m: m["type"] == "piloto" and m["pilot"]["phase"] == "consejo")
-        assert advice["pilot"]["analysis"]["choices"] and source.clicks == []
+        assert advice["pilot"]["analysis"]["choices"]
         async with http.get("/api/captura.jpg") as r:
             assert r.status == 200 and (await r.read())[:2] == b"\xff\xd8"
-        await ws.send_json({"do": "jugar", "on": True})
-        await until(ws, lambda m: m["type"] == "piloto" and m["pilot"]["phase"] == "pulsando")
-        assert source.clicks
-        # Al cerrar la página nadie podría frenarlo: deja de jugar.
-        await ws.close()
-        await asyncio.sleep(0.1)
-        assert not service.pilot.options.play
 
     run(tmp_path, scenario, _tools=(Reader(), brain))
 
@@ -123,20 +116,17 @@ def test_settings_are_cleaned():
     odd = {
         "source": {"kind": "rm -rf", "monitor": -3, "region": [0, 0, 5, 1]},
         "blinds": [20, 10],
-        "margin": "x",
-        "max_hands": True,
     }
     clean = clean_settings(odd)
     assert clean == clean_settings({})
     good = {
         "source": {"kind": "android", "serial": "abc", "region": [0, 0.1, 0.5, 0.5]},
         "blinds": [0.5, 1],
-        "margin": 0,
-        "max_hands": 40,
     }
     clean = clean_settings(json.loads(json.dumps(good)))
-    assert clean["source"] == {"kind": "android", "monitor": 1, "serial": "abc", "region": [0, 0.1, 0.5, 0.5]}
-    assert clean["blinds"] == [0.5, 1] and clean["margin"] == 0 and clean["max_hands"] == 40
+    region = [0, 0.1, 0.5, 0.5]
+    assert clean["source"] == {"kind": "android", "page": None, "monitor": 1, "serial": "abc", "region": region}
+    assert clean["blinds"] == [0.5, 1]
 
 
 def test_playing_style_is_cleaned():

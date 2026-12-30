@@ -1,7 +1,7 @@
 """Servidor local: enseña la página y la conecta con el piloto.
 
 Solo escucha en este ordenador. Además comprueba de dónde viene cada petición, para que ninguna otra
-página abierta en el navegador pueda ver la pantalla ni mover el ratón.
+página abierta en el navegador pueda ver la pantalla.
 """
 
 from __future__ import annotations
@@ -15,12 +15,16 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from .brain import MODELS, BrainError
+from .link import LinkError
 from .screen import SourceError
 from .service import Service
 
 WEB = Path(__file__).parent / "web"
 #: Únicos modelos que la página puede descargar.
 SHARED = ("farol.wasm", "plan.bin")
+
+#: Por aquí cuenta la mano la página de la partida.
+LINK = "/api/mesa"
 
 log = logging.getLogger("farol")
 
@@ -38,6 +42,9 @@ async def _guard(request: web.Request, handler):
     host = request.host.rsplit(":", 1)[0]
     if host not in ("127.0.0.1", "localhost"):
         raise web.HTTPForbidden(text="Farol solo atiende a este ordenador.")
+    if request.path == LINK:
+        # Tiene sus propias reglas: solo entra la página que el usuario ha escrito en los ajustes.
+        return await handler(request)
     origin = request.headers.get("Origin")
     if origin is not None and origin != f"http://{request.host}":
         raise web.HTTPForbidden(text="Petición de otra página.")
@@ -73,6 +80,8 @@ class Server:
                 web.get("/api/captura.jpg", self._frame),
                 web.get("/api/pantalla.jpg", self._preview),
                 web.get("/api/ws", self._socket),
+                web.post(LINK, self._link),
+                web.options(LINK, self._link),
                 *(web.get(f"/modelos/{name}", self._model) for name in SHARED),
                 web.static("/", WEB),
             ]
@@ -115,6 +124,27 @@ class Server:
             return web.Response(status=503, text=str(e))
         return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    async def _link(self, request: web.Request) -> web.Response:
+        """La página de la partida, en otra dirección. Solo se le dice si se ha entendido el mensaje."""
+        page = self.service.settings["source"]["page"]
+        if page is None or request.headers.get("Origin") != page:
+            raise web.HTTPForbidden(text="Esta página no es la que está escrita en los ajustes de Farol.")
+        headers = {"Access-Control-Allow-Origin": page, "Vary": "Origin", "Cache-Control": "no-store"}
+        if request.method == "OPTIONS":
+            headers |= {
+                "Access-Control-Allow-Methods": "POST",
+                "Access-Control-Allow-Headers": "Content-Type",
+                "Access-Control-Allow-Private-Network": "true",
+            }
+            return web.Response(status=204, headers=headers)
+        try:
+            await asyncio.to_thread(self.service.receive, await request.json())
+        except LinkError as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=422, headers=headers)
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Eso no es JSON."}, status=400, headers=headers)
+        return web.json_response({"ok": True}, headers=headers)
+
     # --- Conversación con la página ---------------------------------------------------------------
 
     def _notify(self, message: dict) -> None:
@@ -141,9 +171,6 @@ class Server:
                     await self._order(ws, message.data)
         finally:
             self._clients.discard(ws)
-            if not self._clients:
-                # Sin nadie mirando la página no se juega: nadie podría frenarlo.
-                self.service.play(False)
         return ws
 
     async def _order(self, ws: web.WebSocketResponse, text: str) -> None:
@@ -154,10 +181,8 @@ class Server:
             actions = {
                 "fuentes": s.sources,
                 "ajustes": lambda: s.change(data["settings"]),
-                "marcar": lambda: s.mark(data["name"], data.get("region")),
-                "empezar": lambda: s.start(bool(data.get("play"))),
+                "empezar": s.start,
                 "parar": s.stop,
-                "jugar": lambda: s.play(bool(data["on"])),
                 "guardar": s.save_shot,
                 "olvidar": lambda: s.forget(data["what"]),
             }

@@ -25,7 +25,7 @@ Habla español y no programa: respuestas cortas, sin jerga. No repitas preguntas
 - `motor/`: cerebro en Rust. `farol-core` se compila a WebAssembly y lo usan igual el navegador y Python;
   `farol-cli` entrena el plan y mide la fuerza.
 - `agente/farol/`: programa en Python. `pilot.py` (bucle), `follower.py` (reconstruye la mano),
-  `screen.py` (captura y clics), `service.py` y `server.py` (página local), `vision/` (lee la mesa).
+  `screen.py` (captura), `link.py` (la página de un amigo cuenta la mano; `docs/conexion.md`), `service.py` y `server.py` (página local), `vision/` (lee la mesa).
 - `agente/farol/web/`: la página, con módulos ES y sin compilar.
 - `agente/farol/modelos/`: motor, plan y redes que se usan al jugar.
 - `agente/entrenamiento/`: cómo se entrenaron las redes de visión.
@@ -39,6 +39,7 @@ bash scripts/compilar_motor.sh                  # motor a WebAssembly (necesita 
 cd agente && .venv/bin/python -m pytest -q      # pruebas del programa (Python 3.13, ver pyproject.toml)
 python3 herramientas/servir.py                  # página sin programa, en 127.0.0.1:8123
 agente/.venv/bin/python herramientas/servidor_falso.py   # página con una partida simulada, en :8788
+agente/.venv/bin/python herramientas/pagina_amigo.py     # Farol en :8788 y una página de amigo de mentira en :8790
 ```
 
 ## Costumbres

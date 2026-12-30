@@ -1,25 +1,22 @@
-// «En directo»: tu partida de verdad. El programa del ordenador mira tu app de póker y aquí se ve la
-// mesa, lo que Farol calcula mientras simula y qué haría. En manual clicas tú; en automático, clica él.
+// «En directo»: tu partida de verdad, en la otra pantalla. Aquí se ve la mesa, lo que Farol calcula
+// mientras simula, qué haría y qué tal ha sido lo que has hecho. Juegas siempre tú.
 
-import { Analysis } from './analysis.js';
-import { modeSwitch } from './mode.js';
+import { Analysis, judge } from './analysis.js';
 import { style, styleBar } from './style.js';
 import { $, el, icon, openDialog, parseNumber, store, svg } from './util.js';
 
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
 /** Momentos en los que hace falta que la persona mire. */
-const ALARM = ['duda', 'atascado', 'ciego'];
+const ALARM = ['duda', 'ciego'];
 /** Momentos en los que la jugada de Farol ya está decidida. */
-const DECIDED = ['consejo', 'a punto', 'pulsando'];
+const DECIDED = ['consejo'];
 
 const plainScene = { turn: null, pot: 0, message: '', board: [], seats: [{ name: 'Tú', stack: 0, bet: 0, cards: [null, null] }] };
 
 export class Live {
   #root; #makeTable; #ui = {}; #table = null; #sheet = null;
   #socket = null; #retry = 0;
-  #status = null; #sources = null; #pilot = null;
-  /** Modo elegido antes de sentarse. Siempre se empieza en manual. */
-  #auto = false;
+  #status = null; #sources = null; #asked = false; #pilot = null;
   #floating = null;
   #style = styleBar();
   #frame = { shown: -1, loading: false };
@@ -55,7 +52,7 @@ export class Live {
   #connect() {
     const socket = new WebSocket(`ws://${location.host}/api/ws`);
     this.#socket = socket;
-    socket.addEventListener('open', () => { this.#retry = 0; this.#send({ do: 'fuentes' }); });
+    socket.addEventListener('open', () => { this.#retry = 0; this.#asked = false; });
     socket.addEventListener('message', (e) => this.#receive(JSON.parse(e.data)));
     socket.addEventListener('close', () => {
       this.#status = null;
@@ -126,39 +123,36 @@ export class Live {
   #setup() {
     const { source } = this.#status.settings;
     const change = (part) => this.#send({ do: 'ajustes', settings: { source: { ...source, ...part } } });
-    const mode = modeSwitch('modo-inicio', ['Clicas tú', 'Clica Farol'], (auto) => { this.#auto = auto; });
-    mode.set(this.#auto);
+    // Buscar pantallas y móviles tarda: solo se hace si van a servir.
+    if (source.kind !== 'conexion' && !this.#asked) {
+      this.#asked = true;
+      this.#send({ do: 'fuentes' });
+    }
     const start = el('button', { type: 'button', class: 'principal sentarse', onclick: () => {
       start.disabled = true;
-      start.textContent = 'Preparando los ojos…';
-      if (!this.#auto && store.get('directo.flotante', true)) this.#float();
-      this.#send({ do: 'empezar', play: this.#auto });
+      start.textContent = 'Preparando…';
+      if (store.get('directo.flotante', true)) this.#float();
+      this.#send({ do: 'empezar' });
     } }, 'Ya estoy sentado');
     const where = el('select', { id: 'donde', onchange: () => change({ kind: where.value, region: null }) },
-      [['auto', 'Que la busque Farol'], ['ventana', 'En una ventana que elijo yo'], ['pantalla', 'En una zona de la pantalla'], ['android', 'En un móvil Android, por cable']]
+      [['conexion', 'En la página de un amigo, conectada con Farol'], ['pantalla', 'En una zona de la pantalla'], ['android', 'En un móvil Android, por cable']]
         .map(([kind, text]) => el('option', { value: kind, selected: source.kind === kind }, text)));
-    const detail = { ventana: () => this.#windows(source, change), pantalla: () => this.#screens(source, change), android: () => this.#phones(source, change) }[source.kind];
+    const detail = { conexion: () => this.#page(source, change), pantalla: () => this.#screens(source, change), android: () => this.#phones(source, change) }[source.kind];
     return sheet('¿Ya estás en la mesa?',
-      el('p', {}, 'Abre tu aplicación de póker, siéntate y dale al botón. Hasta entonces Farol no mira nada.'),
-      mode.node, this.#style, start,
+      el('p', {}, 'Entra en la partida, siéntate y dale al botón. Juegas tú; Farol te recomienda aquí, en la otra pantalla.'),
+      this.#style, start,
       el('p', { class: 'parte', role: 'status' }),
       el('label', { class: 'campo', for: 'donde' }, el('span', {}, 'Dónde está la partida'), where),
       detail?.(),
       el('div', { class: 'pie' }, el('button', { type: 'button', class: 'secundario', onclick: () => this.#openSettings() }, 'Ajustes')));
   }
 
-  /** Ventanas abiertas en el ordenador, para elegir la de la partida. */
-  #windows(source, change) {
+  /** La dirección de la página donde se juega: solo esa podrá hablar con Farol. */
+  #page(source, change) {
     return el('div', { class: 'bloque' },
-      this.#windowList(this.#sources?.windows || [], source.window, (window) => change({ kind: 'ventana', window })),
-      el('div', { class: 'pie' }, el('button', { type: 'button', class: 'secundario', onclick: () => this.#send({ do: 'fuentes' }) }, 'Actualizar la lista')));
-  }
-
-  #windowList(windows, chosen, onPick) {
-    if (!windows.length) return el('p', { class: 'comentario' }, 'No veo ninguna ventana abierta. Abre la aplicación de póker y actualiza la lista.');
-    return el('div', { class: 'lista-elegir' }, windows.map((w) => el('button', {
-      type: 'button', 'aria-pressed': String(chosen?.title === w.title && chosen?.app === w.app), onclick: () => onPick({ title: w.title, app: w.app }),
-    }, el('b', {}, w.title), el('span', {}, w.app))));
+      el('label', { class: 'campo' }, el('span', {}, 'Dirección de la página'),
+        el('input', { type: 'text', inputmode: 'url', placeholder: 'https://', value: source.page || '', onchange: (e) => change({ page: e.target.value }) })),
+      el('p', { class: 'comentario' }, 'Quien la programa tiene que conectarla antes con Farol, siguiendo las instrucciones de docs/conexion.md. En la mesa, todos verán que juegas con ayuda.'));
   }
 
   #phones(source, change) {
@@ -227,24 +221,22 @@ export class Live {
       table: el('div', { class: 'mesa' }),
       order: el('p', { class: 'orden' }),
       guide: el('p', { class: 'guia', role: 'status' }),
-      margin: el('div', { class: 'cuenta', hidden: true }, el('span')),
+      review: el('p', { class: 'guia repaso', hidden: true }),
       notes: el('ul', { class: 'avisos' }),
-      windows: el('div', { class: 'papel hoja', hidden: true }),
-      mode: modeSwitch('modo-directo', ['Clicas tú', 'Clica Farol'], (auto) => this.#play(auto)),
       thinking: el('div', { class: 'papel pensar' }),
       picture: el('img', { alt: 'Lo que ve Farol ahora mismo' }),
       marks: svg('svg', { 'aria-hidden': 'true' }),
       sight: el('p', { class: 'comentario' }),
     };
     this.#root.replaceChildren(el('div', { class: 'partida' },
-      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.order, ui.guide, ui.margin, ui.notes, ui.windows, ui.mode.node, this.#style,
+      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.order, ui.guide, ui.review, ui.notes, this.#style,
         el('div', { class: 'fila-farol' },
           el('button', { type: 'button', class: 'discreto levantarse', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'),
           canFloat && el('button', { type: 'button', class: 'discreto', onclick: () => this.#float() }, 'Ventana flotante'),
           el('button', { type: 'button', class: 'discreto', 'aria-label': 'Ajustes', onclick: () => this.#openSettings() }, icon('i-ajustes'))),
         el('p', { class: 'parte', role: 'status' }))),
       el('aside', { class: 'cuaderno' }, ui.thinking,
-        el('div', { class: 'papel vista-app' }, el('h3', {}, 'Lo que ve'), el('div', { class: 'mirilla' }, ui.picture, ui.marks), ui.sight,
+        this.#status.settings.source.kind !== 'conexion' && el('div', { class: 'papel vista-app' }, el('h3', {}, 'Lo que ve'), el('div', { class: 'mirilla' }, ui.picture, ui.marks), ui.sight,
           el('div', { class: 'pie' }, el('button', { type: 'button', class: 'secundario', onclick: () => this.#send({ do: 'guardar' }) }, 'Guardar captura'))))));
     this.#table = this.#makeTable(ui.table);
     this.#sheet = new Analysis(ui.thinking);
@@ -254,37 +246,27 @@ export class Live {
     ui.picture.addEventListener('error', () => { this.#frame.loading = false; });
   }
 
-  #play(on) {
-    this.#auto = on;
-    this.#send({ do: 'jugar', on });
-  }
-
   #drawLive() {
     const p = this.#pilot;
     if (!p || !this.#table) return;
     const ui = this.#ui;
     const { analysis } = p;
-    this.#auto = p.playing;
-    ui.mode.set(p.playing);
-    this.#root.classList.toggle('encendido', p.playing);
+    this.#root.classList.add('encendido');
     const order = analysis?.action && !p.busy && DECIDED.includes(p.phase) ? analysis.label : '';
     ui.order.textContent = order;
     ui.guide.textContent = p.message;
     ui.guide.classList.toggle('aviso', ALARM.includes(p.phase));
     ui.notes.replaceChildren(...(p.notes || []).map((n) => el('li', {}, n)));
 
-    const counting = p.phase === 'a punto' && p.margin > 0;
-    if (counting === ui.margin.hidden) {
-      ui.margin.hidden = !counting;
-      if (counting) ui.margin.firstChild.animate([{ scale: '1 1' }, { scale: '0 1' }], { duration: p.margin * 1000, fill: 'forwards' });
-    }
+    const verdict = p.review && judge(p.review.analysis, p.review.action);
+    ui.review.hidden = !verdict;
+    ui.review.textContent = verdict ? `Tu última jugada: ${verdict.text}` : '';
     this.#table.render(p.situation ? scene(p) : plainScene);
     this.#drawAnalysis(p);
-    this.#drawSearch(p);
-    this.#floating?.update(p, order);
-    this.#drawPicture();
-    this.#warn(p.playing && ALARM.includes(p.phase));
-    if (order && !p.playing && order !== this.#said && store.get('directo.voz', false)) speak(order);
+    this.#floating?.update(p, order, verdict);
+    if (p.size) this.#drawPicture();
+    this.#warn(ALARM.includes(p.phase));
+    if (order && order !== this.#said && store.get('directo.voz', false)) speak(order);
     this.#said = order;
   }
 
@@ -299,20 +281,6 @@ export class Live {
     if (key === this.#drawn) return;
     this.#drawn = key;
     this.#sheet.show(analysis, { busy, title: phase === 'esperando' ? 'Esperando tu turno' : analysis.label });
-  }
-
-  /** Mientras Farol busca la partida, se le puede decir en qué ventana está. */
-  #drawSearch({ phase, windows }) {
-    const { windows: box } = this.#ui;
-    const show = phase === 'buscando' && Boolean(windows?.length);
-    const key = show ? JSON.stringify(windows) : '';
-    if (box.dataset.lista === key) return;
-    box.dataset.lista = key;
-    box.hidden = !show;
-    if (!show) return;
-    box.replaceChildren(el('h3', {}, '¿En cuál está?'), this.#windowList(windows, null, (window) => {
-      this.#send({ do: 'ajustes', settings: { source: { ...this.#status.settings.source, kind: 'ventana', window } } });
-    }));
   }
 
   // --- Ventana flotante ---------------------------------------------------------------------------
@@ -335,20 +303,21 @@ export class Live {
     const order = el('p', { class: 'orden' });
     const guide = el('p', { class: 'guia', role: 'status' });
     const paper = el('div', { class: 'papel pensar' });
-    const mode = modeSwitch('modo-flotante', ['Clicas tú', 'Clica Farol'], (auto) => this.#play(auto));
+    const review = el('p', { class: 'guia repaso', hidden: true });
     const sheet = new Analysis(paper, { compact: true });
     // Los símbolos de las cartas y los iconos viven en la página principal: aquí hace falta una copia.
-    page.body.append($('svg').cloneNode(true), order, guide, paper, mode.node,
+    page.body.append($('svg').cloneNode(true), order, guide, review, paper,
       el('button', { type: 'button', class: 'discreto', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'));
     let leaving = false;
     this.#floating = {
       close: () => { leaving = true; pip.close(); },
-      update: (p, text) => {
-        page.body.classList.toggle('encendido', p.playing);
+      update: (p, text, verdict) => {
+        page.body.classList.add('encendido');
         order.textContent = text || (p.analysis && !p.analysis.action ? 'Espera' : '');
         guide.textContent = p.message;
         guide.classList.toggle('aviso', ALARM.includes(p.phase));
-        mode.set(p.playing);
+        review.hidden = !verdict;
+        review.textContent = verdict ? `Tu última jugada: ${verdict.text}` : '';
         paper.hidden = !p.analysis;
         if (p.analysis) sheet.show(p.analysis, { busy: p.busy, title: '' });
       },
@@ -394,40 +363,17 @@ export class Live {
 
   #openSettings() {
     const s = structuredClone(this.#status.settings);
-    const { marks } = this.#status;
     const number = (label, value, hint, set) => el('label', { class: 'campo' }, el('span', {}, label),
       el('input', { type: 'text', inputmode: 'decimal', value: value ?? '', placeholder: hint, onchange: (e) => set(parseNumber(e.target.value)) }));
     const blinds = s.blinds ? [...s.blinds] : [null, null];
-    const pick = (label, value, choices, set) => el('label', { class: 'campo' }, el('span', {}, label),
-      el('select', { onchange: (e) => set(e.target.value) }, choices.map(([v, t]) => el('option', { value: v, selected: String(v) === String(value) }, t))));
     let sound = store.get('directo.sonido', true);
     let voice = store.get('directo.voz', false);
-
-    const markRow = (name, label, help) => {
-      const row = el('div', { class: 'campo' });
-      const draw = () => row.replaceChildren(el('span', {}, label), el('small', {}, help), el('div', { class: 'pie' },
-        el('button', { type: 'button', class: 'secundario', disabled: !this.#status.running, onclick: async () => {
-          const region = await pickRegion(`/api/captura.jpg?v=${Date.now()}`, { title: label, hint: 'Rodéala con el ratón.', start: marks[name] });
-          if (region) { marks[name] = region; this.#send({ do: 'marcar', name, region }); draw(); }
-        } }, marks[name] ? 'Volver a señalarla' : 'Señalarla'),
-        marks[name] && el('button', { type: 'button', class: 'secundario', onclick: () => { marks[name] = null; this.#send({ do: 'marcar', name, region: null }); draw(); } }, 'Quitarla')));
-      draw();
-      return row;
-    };
 
     const form = el('form', { method: 'dialog', class: 'formulario' },
       el('fieldset', {}, el('legend', {}, 'Ciegas'), el('p', { class: 'comentario' }, 'Déjalas en blanco y Farol las leerá de la mesa.'),
         el('div', { class: 'dos' }, number('Pequeña', blinds[0], 'Automática', (v) => { blinds[0] = v; }), number('Grande', blinds[1], 'Automática', (v) => { blinds[1] = v; }))),
-      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: voice, onchange: (e) => { voice = e.target.checked; } }), el('span', {}, 'En manual, decirme la jugada en voz alta')),
-      pick('En automático, margen para frenarlo antes de pulsar', s.margin, [[0, 'Ninguno'], [1, '1 segundo'], [1.5, '1,5 segundos'], [3, '3 segundos'], [5, '5 segundos']], (v) => { s.margin = Number(v); }),
-      pick('Si no lo ve claro', s.when_unsure, [['avisar', 'Avisarme y no tocar nada'], ['pasar', 'Pasar o retirarse']], (v) => { s.when_unsure = v; }),
-      el('fieldset', {}, el('legend', {}, 'Cuándo parar'),
-        el('div', { class: 'dos' }, number('Al perder, en ciegas', s.stop_loss, 'Sin límite', (v) => { s.stop_loss = v; }), number('Al jugar, en manos', s.max_hands, 'Sin límite', (v) => { s.max_hands = v; }))),
-      el('fieldset', {}, el('legend', {}, 'Para subir la cantidad que quiera'),
-        el('p', { class: 'comentario' }, this.#status.running ? 'Sin esto, Farol solo puede usar las cantidades que ya traen los botones.' : 'Podrás señalarlas cuando esté mirando la mesa, en tu turno.'),
-        markRow('amount_field', 'Casilla para escribir la apuesta', 'Donde la app deja teclear una cantidad.'),
-        markRow('slider', 'Barra para subir la apuesta', 'El carril entero, de punta a punta.')),
-      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: sound, onchange: (e) => { sound = e.target.checked; } }), el('span', {}, 'Avisarme con un sonido si se atasca')),
+      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: voice, onchange: (e) => { voice = e.target.checked; } }), el('span', {}, 'Decirme la jugada en voz alta')),
+      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: sound, onchange: (e) => { sound = e.target.checked; } }), el('span', {}, 'Avisarme con un sonido si no ve bien la mesa')),
       el('div', { class: 'pie' }, el('button', { type: 'submit', class: 'principal' }, 'Guardar')));
     form.addEventListener('submit', () => {
       store.set('directo.sonido', sound);
@@ -447,7 +393,7 @@ const sheet = (title, ...content) => el('div', { class: 'papel hoja preparar' },
 
 /** Lo que se ve en la página publicada, sin el programa detrás. */
 const remote = () => sheet('Para tu partida de verdad hace falta el programa',
-  el('p', {}, 'Farol tiene que ver la pantalla de tu ordenador, y eso una página web no puede hacerlo. Con el programa instalado, en esta sección le das a «Ya estoy sentado» y eliges: en manual te dice qué hacer y clicas tú; en automático clica él. Siempre verás aquí la mesa y el análisis en directo.'),
+  el('p', {}, 'Con el programa instalado en tu ordenador, en esta sección le das a «Ya estoy sentado» y verás aquí la mesa, el análisis en directo y qué haría Farol. Juegas siempre tú.'),
   el('h3', {}, 'Cómo ponerlo en marcha'),
   el('ol', { class: 'pasos' },
     el('li', {}, 'En el ordenador, descarga Farol y descomprime la carpeta.'),

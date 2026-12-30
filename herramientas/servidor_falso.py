@@ -19,12 +19,11 @@ def paint(self):
     d.point((self.version%1280,719),fill='red')
     return np.asarray(im)
 FakeSource.grab=paint
-FakeSource.stop_requested=lambda self: False
 sm.open_source=lambda settings: src
 class R:
     def interpret(self,img,profile): return src.interpret(img)
 async def main():
-    sv=Service(folder=pathlib.Path(tempfile.mkdtemp())); sv._tools=(R(),brain)
+    sv=Service(folder=pathlib.Path(tempfile.mkdtemp())); sv._tools=(R(),brain); sv.settings['source']['kind']='pantalla'
     runner,port=await serve(8788,Server(sv)); print(port,flush=True)
     await asyncio.Event().wait()
 asyncio.run(main())

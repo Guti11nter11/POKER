@@ -13,19 +13,16 @@ import numpy as np
 from PIL import Image
 
 from .brain import Brain, BrainError
+from .link import Link, LinkError, clean_origin
 from .pilot import Options, Pilot
 from .screen import SourceError, android_devices, monitors, open_source
 from .storage import JsonFile, Rivals, data_dir
 from .vision.profile import Profile
 
 DEFAULTS: dict[str, Any] = {
-    "source": {"kind": "pantalla", "monitor": 1, "region": None, "serial": None},
+    "source": {"kind": "conexion", "page": None, "monitor": 1, "region": None, "serial": None},
     "blinds": None,
     "style": {"risk": 0, "bluffs": 0, "hands": 0, "friends": "normales"},
-    "margin": 1.5,
-    "when_unsure": "avisar",
-    "stop_loss": None,
-    "max_hands": None,
 }
 HISTORY_LIMIT = 5000
 
@@ -53,7 +50,8 @@ def clean_settings(data: dict) -> dict:
     out = {**DEFAULTS, "source": dict(DEFAULTS["source"])}
     source = data.get("source")
     if isinstance(source, dict):
-        out["source"]["kind"] = "android" if source.get("kind") == "android" else "pantalla"
+        out["source"]["kind"] = source["kind"] if source.get("kind") in ("pantalla", "android") else "conexion"
+        out["source"]["page"] = clean_origin(source.get("page"))
         out["source"]["monitor"] = int(_number(source.get("monitor"), 1, 16) or 1)
         out["source"]["serial"] = source["serial"] if isinstance(source.get("serial"), str) else None
         region = source.get("region")
@@ -67,12 +65,6 @@ def clean_settings(data: dict) -> dict:
         if small and big and small <= big:
             out["blinds"] = [small, big]
     out["style"] = _clean_style(data.get("style"))
-    margin = _number(data.get("margin"), 0, 10)
-    out["margin"] = DEFAULTS["margin"] if margin is None else margin
-    out["when_unsure"] = "pasar" if data.get("when_unsure") == "pasar" else "avisar"
-    out["stop_loss"] = _number(data.get("stop_loss"), 1, 1e6)
-    hands = _number(data.get("max_hands"), 1, 1e6)
-    out["max_hands"] = int(hands) if hands else None
     return out
 
 
@@ -98,8 +90,9 @@ class Service:
         self._history = JsonFile(self.folder / "historial.json", {"hands": []})
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
-        self.pilot: Pilot | None = None
+        self.pilot: Pilot | Link | None = None
         self._tools: tuple[Any, Brain] | None = None
+        self._brain: Brain | None = None
 
     # --- Lo que hay -------------------------------------------------------------------------------
 
@@ -109,7 +102,6 @@ class Service:
             "type": "estado",
             "running": pilot is not None,
             "settings": self.settings,
-            "marks": {k: getattr(self.profile, k) for k in ("amount_field", "slider")},
             "learned": bool(self.profile.buttons),
             "rivals": self.rivals.all(),
             "history": self._history.data["hands"],
@@ -149,29 +141,15 @@ class Service:
             self._settings.save()
             if self.pilot:
                 if self.settings["source"] != old["source"]:
-                    self.start(self.pilot.options.play)
+                    self.start()
                 else:
                     self._apply(self.pilot)
         self.notify(self.status())
 
-    def mark(self, name: str, region: list | None) -> None:
-        """Guarda dónde está la casilla o la barra de la apuesta, señaladas a mano."""
-        if name not in ("amount_field", "slider"):
-            return
-        with self._lock:
-            self.profile = Profile.from_dict({**self.profile.to_dict(), name: region})
-            self.profile.save(self._profile_path)
-            if self.pilot:
-                self._apply(self.pilot)
-        self.notify(self.status())
-
-    def start(self, play: bool = False) -> None:
+    def start(self) -> None:
         with self._lock:
             self.halt()
-            source = open_source(self.settings["source"])
-            reader, brain = self._load_tools()
-            options = Options(play=play)
-            pilot = Pilot(source, _WithProfile(reader, self), brain, self.rivals, options, self._changed, self._hand)
+            pilot = self._make_pilot()
             self._apply(pilot)
             self.pilot = pilot
             self._thread = threading.Thread(target=self._run, args=(pilot,), name="piloto", daemon=True)
@@ -191,9 +169,12 @@ class Service:
         self.halt()
         self.notify(self.status())
 
-    def play(self, on: bool) -> None:
-        if self.pilot:
-            self.pilot.set_play(on)
+    def receive(self, data: Any) -> None:
+        """Lo que cuenta la página de la partida."""
+        pilot = self.pilot
+        if not isinstance(pilot, Link):
+            raise LinkError("Farol no está escuchando: pulsa «Ya estoy sentado» en su página.")
+        pilot.receive(data)
 
     def save_shot(self) -> str | None:
         """Guarda lo que se ve ahora mismo, para enseñárselo a quien ajuste la lectura."""
@@ -222,14 +203,28 @@ class Service:
 
     # --- Por dentro -------------------------------------------------------------------------------
 
+    def _make_pilot(self) -> Pilot | Link:
+        chosen = self.settings["source"]
+        if chosen["kind"] == "conexion":
+            if not chosen["page"]:
+                raise SourceError("Escribe primero la dirección de la página donde jugáis.")
+            return Link(self._load_brain(), self.rivals, Options(), self._changed, self._hand)
+        source = open_source(chosen)
+        reader, brain = self._load_tools()
+        return Pilot(source, _WithProfile(reader, self), brain, self.rivals, Options(), self._changed, self._hand)
+
+    def _load_brain(self) -> Brain:
+        if self._brain is None:
+            self._brain = Brain()
+            self._brain.warm_up()
+        return self._brain
+
     def _load_tools(self) -> tuple[Any, Brain]:
         if self._tools is None:
             # Se cargan al empezar: abrir la página no tiene por qué esperar a los modelos.
             from .vision.table import TableReader
 
-            brain = Brain()
-            brain.warm_up()
-            self._tools = TableReader(), brain
+            self._tools = TableReader(), self._load_brain()
         return self._tools
 
     def _load_profile(self) -> Profile:
@@ -238,20 +233,18 @@ class Service:
         except (OSError, ValueError, AttributeError, TypeError):
             return Profile()
 
-    def _apply(self, pilot: Pilot) -> None:
+    def _apply(self, pilot: Pilot | Link) -> None:
         o, s = pilot.options, self.settings
         o.blinds = tuple(s["blinds"]) if s["blinds"] else None
         o.style = dict(s["style"])
-        o.margin, o.when_unsure = s["margin"], s["when_unsure"]
-        o.stop_loss, o.max_hands = s["stop_loss"], s["max_hands"]
-        o.amount_field, o.slider = self.profile.amount_field, self.profile.slider
-        pilot.follower.fixed_blinds = o.blinds
+        if isinstance(pilot, Pilot):
+            pilot.follower.fixed_blinds = o.blinds
 
-    def _run(self, pilot: Pilot) -> None:
+    def _run(self, pilot: Pilot | Link) -> None:
         try:
             pilot.run()
         except Exception as e:
-            # Un fallo que no se esperaba no puede dejar al usuario creyendo que Farol sigue jugando.
+            # Un fallo que no se esperaba no puede dejar al usuario creyendo que Farol sigue mirando.
             detail = str(e) if isinstance(e, BrainError) else f"{type(e).__name__}: {e}"
             if self.pilot is pilot:
                 self.pilot = None
@@ -264,7 +257,7 @@ class Service:
 
     def _hand(self, hand: dict) -> None:
         hands = self._history.data["hands"]
-        hands.append([hand["result"], int(hand["played"])])
+        hands.append([hand["result"], 0])
         del hands[:-HISTORY_LIMIT]
         self._history.save()
         self.notify({"type": "mano", "history": hands, "rivals": self.rivals.all()})
