@@ -61,10 +61,11 @@ Validación pendiente:
 Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones propuestas sobre una rama separada:
 
 - **Recomendación provisional oculta:** el piloto visual publica la primera acción con `phase="pensando"`, pero la interfaz principal y la ventana flotante solo mostraban `phase="consejo"`. Se han cambiado ambas para mostrar la acción durante el afinado, marcada como provisional. La voz sigue reservada para una recomendación estable.
-- **Ritmo del lector visual:** `pilot.py` pasa de tandas cooperativas de 120 ms a 25 ms antes de volver a capturar la mesa. No es un plazo duro: cada llamada individual a WebAssembly no se puede interrumpir. No se han reducido las 4.000 simulaciones solicitadas por tanda.
+- **Ritmo del lector visual:** `pilot.py` usa tandas de 1.000 simulaciones acumulables y un tramo cooperativo de 25 ms antes de volver a capturar la mesa. La primera estimación llega con menos muestras y se marca provisional; las siguientes continúan el mismo `Tally`. No es un plazo duro: una llamada individual a WebAssembly no se puede interrumpir. El criterio de estabilidad y el límite de pensamiento se mantienen.
 - **La seguridad no se ha rebajado:** se conservan las dos lecturas iguales, la confianza mínima 0,8, la paciencia de hasta 2 s ante lecturas dudosas y la distinción provisional/estable.
-- Se ha ampliado `test_shows_the_simulations_as_they_come` para comprobar que las tandas provisionales contienen una acción disponible, no solo cifras de progreso.
-- En el commit `c020f89`, la CI de Rust ya ejecutó correctamente 56 pruebas del motor (36 unitarias y 20 de API). Esa prueba es de Ubuntu y no valida la captura visual ni el rendimiento en el Windows del usuario.
+- Se ha ampliado `test_shows_the_simulations_as_they_come` para comprobar que las tandas provisionales contienen una acción disponible y que la primera tanda respeta el nuevo tamaño.
+- En el commit `c020f89`, la CI de Rust ejecutó correctamente 56 pruebas del motor (36 unitarias y 20 de API), incluidas pruebas de all-in grande y apuestas enormes tras el flop. Esa prueba es de Ubuntu y no valida la captura visual ni el rendimiento en el Windows del usuario.
+- La CI de Windows está definida, pero GitHub no muestra todavía una ejecución asociada a esta rama de corrección; su resultado sigue pendiente.
 
 ### Cuellos de botella visuales que siguen pendientes
 
@@ -100,8 +101,7 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
   vueltas finales el piloto ya juega la mano siguiente. Parece cosa de la prueba; hay que confirmarlo.
 - La visión la escribió un ayudante que se cortó. Falta leerla con calma, pasar `test_vision_*.py` con los
   modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
-- `follower.acted` cambia la mano que ya se ha mandado a la página: conviene enviar una copia.
-- `__main__.py` abre `#piloto`; ahora la sección es `#directo`.
+- `Follower.acted()` ya crea una copia de la mano antes de añadir la acción; el aviso antiguo sobre mutar el objeto enviado está resuelto.
 - No se ha probado en el Windows real del usuario ni con la aplicación privada de su amigo. La rama ya incluye `.github/workflows/windows.yml`, que hace una comprobación automatizada en Windows, pero eso no sustituye la prueba con su mesa real.
 
 ## Decisión sobre la parte en directo
@@ -111,9 +111,9 @@ para partidas entre amigos; los participantes saben y aceptan que Farol se utili
 como mesa SNAP de 888poker, con dinero real y desconocidos, fue un error y no debe usarse como premisa ni como
 bloqueo del proyecto.
 
-Objetivo: probar Farol con esa aplicación privada. La vía preferida sigue siendo la conexión explícita
-`POST /api/mesa` (`docs/conexion.md`). Si el amigo no puede integrar el envío, se evaluará el lector visual
-local ya existente (`screen.py` + `vision/table.py`) sobre capturas de esa aplicación. No automatizar clics
+Objetivo inmediato: probar Farol con esa aplicación privada mediante el lector visual local ya existente
+(`screen.py` + `vision/table.py`), porque el amigo no puede integrar el envío ahora. La conexión explícita
+`POST /api/mesa` (`docs/conexion.md`) queda como mejora futura si la aplicación puede enviar el estado. No automatizar clics
 ni jugar por el usuario: Farol solo recomienda. Mantener el aviso visible para todos (`help_shown: true`) y
 enviar únicamente las cartas del héroe. Antes de ajustar la detección, pedir capturas de la aplicación real
 (su turno, apuestas y cartas comunitarias) y validarlas. No extrapolar esta configuración a otras salas o
@@ -126,14 +126,13 @@ mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atre
 
 ### POKER 2
 
-1. **El todo dentro está mal valorado (grave en automático).** Si la app solo ofrece subida mínima y todo
-   dentro, con 100 ciegas Farol va con todo con AQ o TT y cree ganar +22 a +26 bb. Se reproduce con
-   `think(hand, raises=[40, 2000])`. Con tamaños libres no pasa. Causa probable: `ctx::options` no ofrece
-   ese todo dentro al entrenar (más de 28 ciegas al abrir, 45 ante subida), así que en `model::respond` los
-   rivales contestan como a una subida normal y pagan de más. Arreglo: ante apuestas mucho mayores que las
-   entrenadas, que paguen según el precio y su mano (orientativo: 5 % de las manos con 100 ciegas, 15-20 %
-   con 20, 30-35 % con 10, algo más los aficionados), o entrenar esas situaciones. Mirar también las
-   apuestas enormes después del flop. Añadir pruebas.
+1. **All-in grande: la corrección ya está implementada y probada, falta validación más amplia.**  
+   `model::Oversize` corrige cómo responden los rivales a subidas fuera del rango entrenado y cómo se
+   interpretan esas subidas en sus rangos. La CI de Rust pasó las pruebas
+   `does_not_shove_a_hundred_blinds_for_nothing`, `shoving_gets_worse_as_stacks_grow`,
+   `calls_a_huge_shove_only_with_the_best` y `giant_bets_after_the_flop`. No volver a tratarlo como un
+   defecto sin resolver. Próximo paso: ampliar escenarios y contrastarlos con simulaciones independientes;
+   las pruebas actuales no certifican toda la estrategia.
 2. **Página en el navegador**: abrir las cuatro secciones a 360, 820 y 1280 px, y corregir.
 3. **Barra «Mi manera de jugar»**, visible en directo, en jugar y a mano, y cambiable a media mano:
    - Riesgo en cinco posiciones: muy seguro, seguro, **estándar**, atrevido, muy atrevido. En el motor,
@@ -153,7 +152,7 @@ mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atre
 ### POKER 3
 
 **Mesa privada propia: no quiere crear otra**, porque juega en la aplicación de escritorio que hizo su amigo.
-Sí quiere probar una lectura visual local de esa aplicación privada si el amigo no puede integrar el envío.
+Está probando la lectura visual local de esa aplicación privada porque el amigo no puede integrar el envío ahora.
 Todos los participantes conocen y aceptan el uso de Farol. Sigue en pie la decisión de probar primero la
 conexión documentada y, como alternativa, la visión local restringida a esa aplicación.
 
