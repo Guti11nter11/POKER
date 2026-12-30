@@ -29,8 +29,9 @@ MAX_DOUBT = 4.5
 PATIENCE = 2.0
 #: Lo que se piensa cada jugada, en segundos.
 THINK = 2.0
-#: Lo que dura cada tanda de simulaciones; entre una y otra se vuelve a mirar la mesa.
-SLICE = 0.12
+#: Tiempo de cálculo cooperativo antes de volver a capturar la mesa visual.
+#: No es un plazo duro: una llamada individual del motor no se puede interrumpir.
+SLICE = 0.025
 #: Manos simuladas a partir de las cuales el resultado ya no cambia.
 ENOUGH = 400_000
 
