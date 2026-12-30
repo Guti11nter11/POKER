@@ -12,7 +12,7 @@ use crate::ctx::{context, options, Options, A_ALLIN, A_CALL, A_FOLD, A_SMALL, N_
 use crate::eval::Eval;
 use crate::game::{Act, State, MAXP, PREFLOP};
 use crate::hands::{river_buckets, river_strength, Histogram, DEAD};
-use crate::model::{kind, respond, spot, Profile, KINDS, SPOTS};
+use crate::model::{kind, respond, row_rank, spot, Oversize, Profile, KINDS, SPOTS};
 use crate::plan::{Plan, Probs};
 use crate::rng::Rng;
 use std::cell::RefCell;
@@ -160,14 +160,25 @@ impl<'a> Tracker<'a> {
         let sp = spot(s);
         let f = &self.factors[p][sp];
         let weights = action_weights(s, &o, act);
+        let facing = Oversize::facing(s);
+        let raising = match act {
+            Act::RaiseTo(to) => Oversize::raising(s, to),
+            _ => None,
+        };
         let n_rows = if s.street == PREFLOP { 169 } else { crate::hands::K_POST };
         let mut like = [0f32; 169];
         let mut kinds = [[0f32; KINDS]; 169];
         for r in 0..n_rows {
-            let pr = respond(self.plan, key, slot, r, o.mask, f);
+            let mut pr = respond(self.plan, key, slot, r, o.mask, f);
+            if let Some(big) = &facing {
+                big.correct(&mut pr, o.mask, row_rank(s.street, r), f);
+            }
             for a in 0..N_ACT {
                 like[r] += pr[a] * weights[a];
                 kinds[r][kind(a)] += pr[a];
+            }
+            if let Some(big) = &raising {
+                like[r] *= big.fits(row_rank(s.street, r));
             }
         }
         let range = &mut self.ranges[p];
@@ -578,7 +589,12 @@ impl Playout<'_> {
             let pr = if p == self.hero {
                 crate::plan::normalize(t.row(slot, row), o.mask)
             } else {
-                respond(self.plan, key, slot, row, o.mask, &self.factors[p as usize][spot(&s)])
+                let f = &self.factors[p as usize][spot(&s)];
+                let mut pr = respond(self.plan, key, slot, row, o.mask, f);
+                if let Some(big) = Oversize::facing(&s) {
+                    big.correct(&mut pr, o.mask, row_rank(s.street, row), f);
+                }
+                pr
             };
             let mut u = rng.f32();
             let mut pick = A_CALL;

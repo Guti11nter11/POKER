@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use std::sync::OnceLock;
 
 /// Posición de cada clase entre todas las manos iniciales: 0 = la mejor, 1 = la peor.
-fn hand_order() -> &'static [f32; 169] {
+pub fn hand_order() -> &'static [f32; 169] {
     static O: OnceLock<[f32; 169]> = OnceLock::new();
     O.get_or_init(|| {
         let mut rng = Rng::new(99);

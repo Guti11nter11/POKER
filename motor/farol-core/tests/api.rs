@@ -240,3 +240,56 @@ fn explains_what_is_wrong() {
     assert!(ask(json!({ "op": "volar" })).unwrap_err().contains("volar"));
     assert!(serde_json::from_str::<Value>(&call(plan(), "{no es json")).unwrap()["error"].is_string());
 }
+
+/// Una app que solo deja subir lo mínimo o todo. Seis jugadores; habla el héroe el primero.
+fn all_or_minimum(cards: &str, stack: u32) -> Value {
+    ask(json!({ "op": "think", "hand": hand(&[stack; 6], 3, cards, "", ""), "opts": { "raises": [40, stack] } })).unwrap()
+}
+
+fn ev(d: &Value, start: &str) -> f64 {
+    choice(d, start)["ev_bb"].as_f64().unwrap()
+}
+
+/// Con 100 ciegas, abrir con todo casi solo lo pagan manos mejores.
+#[test]
+fn does_not_shove_a_hundred_blinds_for_nothing() {
+    for cards in ["As Qd", "Tc Td", "Ah 5h"] {
+        let d = all_or_minimum(cards, 2000);
+        assert_ne!(d["action"], "r2000", "{cards}: {d}");
+        assert!(ev(&d, "r2000") < 2.0, "{cards}: {d}");
+    }
+}
+
+/// Sin saltos raros: con pilas cortas sí se va con todo, y con manos malas nunca.
+#[test]
+fn shoving_gets_worse_as_stacks_grow() {
+    let short = all_or_minimum("Tc Td", 240);
+    assert!(ev(&short, "r240") > 1.5, "{short}");
+    let shove = |stack: u32| ev(&all_or_minimum("As Qd", stack), &format!("r{stack}"));
+    let (a, b, c) = (shove(640), shove(1000), shove(4000));
+    assert!(a < 3.0 && b < a + 0.5 && c < b, "{a} {b} {c}");
+    let trash = all_or_minimum("7h 2d", 2000);
+    assert_eq!(trash["action"], "f", "{trash}");
+}
+
+/// Si alguien va con cien ciegas de golpe se le paga con lo mejor, no con cualquier as.
+#[test]
+fn calls_a_huge_shove_only_with_the_best() {
+    let facing = |cards: &str| decide(hand(&[2000; 6], 2, cards, "", "r2000"));
+    assert_eq!(facing("As Ad")["action"], "c");
+    assert_eq!(facing("Ah 5h")["action"], "f");
+    assert_eq!(facing("Kc Td")["action"], "f");
+}
+
+/// Después del flop, apostar veinte veces el bote sin nada no hace dinero, y con una gran mano
+/// se gana más apostando algo que puedan pagar.
+#[test]
+fn giant_bets_after_the_flop_get_little_action() {
+    let flop = |cards: &str| {
+        let h = hand(&[2000; 6], 0, cards, "9c 7d 2h", "f f f r50 f c x");
+        ask(json!({ "op": "think", "hand": h, "opts": { "raises": [60, 1950] } })).unwrap()
+    };
+    let (set, air) = (flop("9s 9d"), flop("5s 4d"));
+    assert!(ev(&set, "r60") > ev(&set, "r1950"), "{set}");
+    assert!(ev(&air, "r1950") < ev(&air, "x"), "{air}");
+}

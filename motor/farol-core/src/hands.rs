@@ -28,17 +28,31 @@ struct Luts {
     river: [u8; HS_MAX + 1],
 }
 
+/// (límite superior, grupos en el tramo) en el river: resolución creciente hacia las mejores manos.
+const RIVER_SPANS: [(f32, u8); 5] = [(0.50, 12), (0.80, 12), (0.92, 8), (0.98, 8), (1.0, 8)];
+
+/// Fuerza (0 a 1) en el centro de un grupo del river.
+pub fn river_level(row: usize) -> f32 {
+    let (mut lo, mut base) = (0.0, 0);
+    for (hi, k) in RIVER_SPANS {
+        if row < base + k as usize {
+            return lo + (hi - lo) * ((row - base) as f32 + 0.5) / k as f32;
+        }
+        lo = hi;
+        base += k as usize;
+    }
+    1.0
+}
+
 fn luts() -> &'static Luts {
     static L: OnceLock<Luts> = OnceLock::new();
     L.get_or_init(|| {
         let mut l = Luts { bin: [0; HS_MAX + 1], river: [0; HS_MAX + 1] };
-        // (límite superior, grupos en el tramo): resolución creciente hacia las mejores manos.
-        let spans = [(0.50, 12), (0.80, 12), (0.92, 8), (0.98, 8), (1.0, 8)];
         for h in 0..=HS_MAX {
             let x = h as f32 / HS_MAX as f32;
             l.bin[h] = THRESHOLDS.iter().filter(|&&t| x >= t).count() as u8;
             let (mut lo, mut base) = (0.0f32, 0);
-            for (hi, k) in spans {
+            for (hi, k) in RIVER_SPANS {
                 if x < hi || hi == 1.0 {
                     l.river[h] = base + (((x - lo) / (hi - lo) * k as f32) as u8).min(k - 1);
                     break;
