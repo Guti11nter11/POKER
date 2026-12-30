@@ -195,3 +195,14 @@ def test_screen_says_my_turn_but_hand_does_not(brain, tmp_path, monkeypatch):
     for _ in range(6):
         pilot.tick()
     assert told and all(t["phase"] != "consejo" for t in told)
+
+
+def test_first_reading_gives_a_provisional_advice(brain, tmp_path):
+    """Con la primera lectura ya sale una jugada provisional; «consejo» solo tras la segunda lectura."""
+    pilot, _, told, _ = make(brain, tmp_path)
+    pilot.tick()
+    assert told[-1]["phase"] == "pensando" and told[-1]["analysis"]["action"]
+    assert not any(t["phase"] == "consejo" for t in told)
+    for _ in range(5):
+        pilot.tick()
+    assert told[-1]["phase"] == "consejo"

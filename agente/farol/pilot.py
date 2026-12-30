@@ -7,6 +7,7 @@ repita, piensa un rato y dice qué haría.
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 from collections.abc import Callable
@@ -59,6 +60,8 @@ class Thought:
     #: Manera de jugar con la que se pensó.
     style: dict | None = None
     done: bool = False
+    #: Si ya se apuntó en el seguidor de verdad o solo en una copia de prueba.
+    real: bool = True
 
 
 @dataclass
@@ -204,20 +207,25 @@ class Pilot:
         if view.confidence < MIN_CONFIDENCE or len(view.hole) != 2:
             what = view.problems[0] if view.problems else "No veo bien tus cartas."
             return self._unsure(view, _sentence(what))
-        # Dos lecturas iguales seguidas: así no se decide con las cartas a medio repartir.
-        if key != self._last_key:
+        # Dos lecturas iguales seguidas: así no se decide con las cartas a medio repartir. Mientras llega
+        # la segunda ya se piensa con la primera, pero el consejo solo se da por bueno al confirmarla.
+        confirmed = key == self._last_key
+        if not confirmed:
             self._last_key, self._key_since = key, now
-            return 0.2
-        if "espera" not in self._timed:
+        elif "espera" not in self._timed:
             self._timed.add("espera")
             clock.add("espera_confirmar", now - self._key_since)
         if self._thought is None or self._thought.key != key:
+            # Con la primera lectura se prueba en una copia del seguidor: si la segunda no la confirma,
+            # la mano de verdad no se ha tocado.
+            follower = self.follower if confirmed else _trial(self.follower)
             try:
                 with clock.phase("seguidor"):
-                    situation = self.follower.update(view)
+                    situation = follower.update(view)
             except (Unsure, BrainError) as e:
                 return self._unsure(view, _sentence(str(e)))
-            self._count_hand()
+            if confirmed:
+                self._count_hand()
             if situation.doubt >= 1 and now - self._turn_since < PATIENCE:
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
@@ -225,9 +233,37 @@ class Pilot:
             if "legal" not in situation.view:
                 # La pantalla dice que te toca, pero la mano reconstruida aún no: se espera otra lectura.
                 return self._unsure(view, "Todavía no sé qué ha hecho cada uno antes que tú.")
-            self._thought = Thought(key, situation, self._sizes(view, situation), now)
+            self._thought = Thought(key, situation, self._sizes(view, situation), now, real=confirmed)
         thought = self._thought
+        if confirmed and not thought.real:
+            # La segunda lectura confirma la primera: ahora sí se apunta en la mano de verdad.
+            try:
+                with clock.phase("seguidor"):
+                    real = self.follower.update(view)
+            except (Unsure, BrainError) as e:
+                return self._unsure(view, _sentence(str(e)))
+            self._count_hand()
+            thought.real = True
+            if real.hand != thought.situation.hand:
+                # La copia entendió otra cosa: se empieza a pensar con lo de verdad.
+                if real.doubt >= MAX_DOUBT or "legal" not in real.view:
+                    self._thought = None
+                    return self._unsure(view, "Lo que veo en la mesa no cuadra.")
+                thought = self._thought = Thought(key, real, self._sizes(view, real), now)
+            thought.situation = real
         situation = thought.situation
+        if not confirmed:
+            decision = thought.result = self._simulate(situation.hand, thought.raises)
+            self._timed_advice("provisional")
+            self._tell(
+                "pensando",
+                "Primera lectura: falta confirmarla.",
+                situation=self._table(),
+                analysis=decision,
+                busy=True,
+                notes=situation.notes,
+            )
+            return 0.0
         if thought.style != self.options.style:
             # Han cambiado la manera de jugar a media jugada: se vuelve a pensar.
             thought.style, thought.done, thought.since = self.options.style, False, now
@@ -238,14 +274,16 @@ class Pilot:
             if not thought.done:
                 self._timed_advice("provisional")
                 table = self._table()
-                self._tell("pensando", "Simulando…", situation=table, analysis=decision, busy=True,
-                           notes=situation.notes)
+                self._tell(
+                    "pensando", "Simulando…", situation=table, analysis=decision, busy=True, notes=situation.notes
+                )
                 return 0.0
         decision = thought.result
         self._timed_advice("provisional")
         self._timed_advice("confirmado")
-        self._tell("consejo", advice(decision), situation=self._table(),
-                   analysis=decision, busy=False, notes=situation.notes)
+        self._tell(
+            "consejo", advice(decision), situation=self._table(), analysis=decision, busy=False, notes=situation.notes
+        )
         return 0.3
 
     def _new_turn(self) -> None:
@@ -299,6 +337,10 @@ class Pilot:
         hand = self.follower.closed
         if hand is None:
             return change
+        if "legal" in self.brain.view(hand) and now > before and same_amount(now, self._buy_in, 0.01):
+            # La mano acabó justo cuando le tocaba al héroe, sin ver qué hizo, y ahora tiene lo mismo que al
+            # sentarse: lo normal es que fuera con todo, perdiera y volviera a comprar.
+            return -before
         me, *others = self.brain.view({**hand, "board": []})["players"]
         rivals = [(h["stack"], p["paid"]) for h, p in zip(hand["players"][1:], others) if not p["folded"]]
         # Varias personas con menos fichas pueden cubrir juntas el all-in: cuenta todas sus aportaciones,
@@ -326,6 +368,29 @@ class Pilot:
         v = self._view
         size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
         return {**self.state, "size": size, "confidence": round(v.confidence, 3), "seen": _boxes(v)}
+
+
+def _trial(follower: Follower) -> Follower:
+    """Una copia del seguidor para probar una lectura sin cambiar la mano de verdad ni los rivales."""
+    trial = copy.deepcopy(follower, {id(follower.brain): follower.brain, id(follower.rivals): follower.rivals})
+    trial.rivals = _Untouched(follower.rivals)
+    return trial
+
+
+class _Untouched:
+    """Los rivales guardados, que se pueden consultar pero no cambiar."""
+
+    def __init__(self, rivals: Any):
+        self._rivals = rivals
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rivals, name)
+
+    def update(self, *_: Any, **__: Any) -> None:
+        pass
+
+    def save(self) -> None:
+        pass
 
 
 def only_outside(old: np.ndarray, new: np.ndarray, profile: Any) -> bool:
