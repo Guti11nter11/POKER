@@ -93,7 +93,7 @@ def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
     monkeypatch.setattr(pilot_module, "settled", lambda result: result["samples"] >= 12_000)
     brain.warm_up()
     pilot, _source, told, _ = make(brain, tmp_path, seed=31, think=60)
-    # Con 1.000 simulaciones por tanda, deben verse dos estados provisionales antes del final.
+    # Cada llamada suma 1.000 simulaciones; pueden entrar varias dentro del tramo cooperativo de 25 ms.
     for _ in range(4):
         pilot.tick()
         live = [s for s in told if s["phase"] == "pensando"]
@@ -102,7 +102,7 @@ def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
     counts = [s["analysis"]["samples"] for s in live]
     # Cada tanda se suma a la anterior y la jugada solo se da por buena al final.
     assert len(counts) >= 2 and counts == sorted(set(counts)) and all(s["busy"] for s in live)
-    assert counts[0] <= pilot_module.SAMPLES_PER_TICK
+    assert counts[0] >= pilot_module.SAMPLES_PER_TICK
     assert all(s["analysis"]["action"] for s in live), "debe existir una primera acción mientras se afina"
     pilot.options.think = 0.001
     while told[-1]["phase"] != "consejo":
