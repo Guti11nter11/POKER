@@ -102,6 +102,7 @@ def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
     counts = [s["analysis"]["samples"] for s in live]
     # Cada tanda se suma a la anterior y la jugada solo se da por buena al final.
     assert len(counts) >= 2 and counts == sorted(set(counts)) and all(s["busy"] for s in live)
+    assert all(s["analysis"]["action"] for s in live), "debe existir una primera acción mientras se afina"
     pilot.options.think = 0.001
     while told[-1]["phase"] != "consejo":
         pilot.tick()
