@@ -52,6 +52,17 @@ def test_advises_on_my_turn(link):
     assert [p["name"] for p in seen["players"]] == ["Yo", "Ana", "Luis"] and seen["button"] == 0
 
 
+def test_the_first_advice_does_not_wait(link):
+    """Sale con la primera tanda de simulaciones, y después se afina."""
+    link.options.think = 60
+    link.receive(hand())
+    assert link.tick()
+    first = link.told[-1]
+    assert first["phase"] == "consejo" and first["busy"] and first["analysis"]["action"]
+    link.tick()
+    assert link.told[-1]["analysis"]["samples"] > first["analysis"]["samples"]
+
+
 def test_reviews_what_i_did(link):
     link.receive(hand())
     link.tick()

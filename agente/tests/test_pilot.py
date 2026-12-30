@@ -89,13 +89,14 @@ def test_advises_whole_hands(brain, tmp_path, players):
 
 def test_shows_the_simulations_as_they_come(brain, tmp_path):
     brain.warm_up()
-    pilot, _source, told, _ = make(brain, tmp_path, think=0.2)
+    pilot, _source, told, _ = make(brain, tmp_path, seed=31, think=60)
     for _ in range(4):
         pilot.tick()
     live = [s for s in told if s["phase"] == "pensando"]
     counts = [s["analysis"]["samples"] for s in live]
     # Cada tanda se suma a la anterior y la jugada solo se da por buena al final.
     assert len(counts) >= 2 and counts == sorted(set(counts)) and all(s["busy"] for s in live)
+    pilot.options.think = 0.001
     while told[-1]["phase"] != "consejo":
         pilot.tick()
     assert told[-1]["analysis"]["samples"] > counts[-1] and not told[-1]["busy"]

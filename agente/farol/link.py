@@ -216,10 +216,9 @@ class Link:
         done = settled(result) or time.monotonic() - since > (self.options.think or THINK)
         if not mine:
             phase, message = "esperando", "Esperando tu turno."
-        elif done:
-            phase, message = "consejo", advice(result)
         else:
-            phase, message = "pensando", "Simulando…"
+            # Los datos son exactos: el consejo sale con la primera tanda y se afina mientras se espera.
+            phase, message = "consejo", advice(result) if done else f"{advice(result)} Lo estoy afinando."
         self._tell(phase=phase, message=message, situation=situation, analysis=result, busy=not done)
         return not done
 

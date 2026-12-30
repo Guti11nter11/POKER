@@ -252,7 +252,7 @@ export class Live {
     const ui = this.#ui;
     const { analysis } = p;
     this.#root.classList.add('encendido');
-    const order = analysis?.action && !p.busy && DECIDED.includes(p.phase) ? analysis.label : '';
+    const order = analysis?.action && DECIDED.includes(p.phase) ? analysis.label : '';
     ui.order.textContent = order;
     ui.guide.textContent = p.message;
     ui.guide.classList.toggle('aviso', ALARM.includes(p.phase));
@@ -266,8 +266,8 @@ export class Live {
     this.#floating?.update(p, order, verdict);
     if (p.size) this.#drawPicture();
     this.#warn(ALARM.includes(p.phase));
-    if (order && order !== this.#said && store.get('directo.voz', false)) speak(order);
-    this.#said = order;
+    if (order && !p.busy && order !== this.#said && store.get('directo.voz', false)) speak(order);
+    if (!p.busy) this.#said = order;
   }
 
   #drawAnalysis({ analysis, busy, phase }) {
