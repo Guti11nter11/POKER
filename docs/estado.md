@@ -37,6 +37,25 @@ Siguiente trabajo:
 5. Mostrar explícitamente estados provisionales y no presentar una recomendación como final hasta que la lectura y la situación estén validadas.
 6. Repetir pruebas en Windows con distintas resoluciones y escalas. No reducir umbrales de confianza ni tiempos de análisis sin comparar antes la precisión.
 
+## Revisión de velocidad y claridad de la conexión (30-12-2026)
+
+El usuario comunicó una medición propia en una partida simulada de 17 turnos: primer consejo en torno a 0,03 s y el más lento en torno a 0,14 s; en 15 turnos la primera decisión coincidió con la final y en 2 cambió al afinarse. Son cifras comunicadas por el usuario para una simulación; no son todavía una medición independiente en la aplicación privada real.
+
+Inspección y cambios en la rama `farol/mejoras-rapidez-interfaz`:
+- La conexión estructurada (`POST /api/mesa`) evita captura, OCR y detección de cartas. Debe ser la vía preferida si la aplicación amiga puede enviar el estado de la mano.
+- `Link` y `Pilot` comparten el mismo `Brain`, cuyas llamadas se serializan con un `Lock`. La conexión utilizaba tandas de hasta 120 ms (constante compartida `SLICE`). Se ha separado `LINK_SLICE = 0.025` para que la conexión ceda el motor con más frecuencia al recibir nuevos estados. No es un límite duro de latencia: cada llamada individual al motor sigue siendo no interrumpible.
+- El consejo se muestra desde la primera tanda como estimación provisional. La interfaz distingue entre «afinando», «recomendación estable» y «mejor estimación con incertidumbre». No se debe presentar el límite de tiempo como certeza.
+- La voz solo anuncia una recomendación cuando el motor indica `settled`.
+- La tabla de opciones marca explícitamente la fila «Recomendada».
+- No se han reducido las simulaciones por tanda, los umbrales de confianza visual ni se ha cambiado la estrategia del motor.
+
+Validación pendiente:
+1. Ejecutar y completar GitHub Actions en Windows con la última revisión de esta rama. Una primera ejecución detectó una prueba visual dependiente de la velocidad del runner; se ha cambiado a esperar de forma acotada las actualizaciones. Otra ejecución detectó una carrera durante la limpieza de procesos, ahora tratada como limpieza no fatal.
+2. Probar con la aplicación privada real y participantes informados: medir desde cada cambio de estado hasta la primera estimación y hasta `settled`; registrar mediana, percentil 95 y casos en los que cambia la acción.
+3. Confirmar que el programador de la página envía la mano completa y en orden, espera cada envío, solo incluye las cartas del héroe y mantiene visible el aviso a todos.
+4. Si el primer consejo provisional cambia con frecuencia, revisar el tamaño inicial de muestra y la estabilidad estadística; no ocultar la incertidumbre para aparentar rapidez.
+5. Revisar la interfaz en monitor normal y ventana flotante: acción grande, estado de estabilidad, razones y comparativa de EV legibles sin tapar la mesa.
+
 ## Hecho
 
 - Motor completo, plan entrenado (150 vueltas) e instalado. 35 + 13 pruebas pasan.
@@ -62,7 +81,10 @@ Siguiente trabajo:
 
 ## Decisión sobre la parte en directo
 
-
+El usuario confirma que la aplicación objetivo es una aplicación privada de escritorio creada por su amigo
+para partidas entre amigos; los participantes saben y aceptan que Farol se utilice. La identificación anterior
+como mesa SNAP de 888poker, con dinero real y desconocidos, fue un error y no debe usarse como premisa ni como
+bloqueo del proyecto.
 
 Objetivo: probar Farol con esa aplicación privada. La vía preferida sigue siendo la conexión explícita
 `POST /api/mesa` (`docs/conexion.md`). Si el amigo no puede integrar el envío, se evaluará el lector visual
