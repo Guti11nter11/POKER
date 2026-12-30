@@ -219,7 +219,8 @@ export class Live {
   #buildLive() {
     const ui = this.#ui = {
       table: el('div', { class: 'mesa' }),
-      order: el('p', { class: 'orden' }),
+      adviceStatus: el('p', { class: 'estado-consejo', role: 'status', 'aria-live': 'polite', hidden: true }),
+      order: el('p', { class: 'orden', 'aria-live': 'polite' }),
       guide: el('p', { class: 'guia', role: 'status' }),
       review: el('p', { class: 'guia repaso', hidden: true }),
       notes: el('ul', { class: 'avisos' }),
@@ -229,7 +230,7 @@ export class Live {
       sight: el('p', { class: 'comentario' }),
     };
     this.#root.replaceChildren(el('div', { class: 'partida' },
-      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.order, ui.guide, ui.review, ui.notes, this.#style,
+      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.adviceStatus, ui.order, ui.guide, ui.review, ui.notes, this.#style,
         el('div', { class: 'fila-farol' },
           el('button', { type: 'button', class: 'discreto levantarse', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'),
           canFloat && el('button', { type: 'button', class: 'discreto', onclick: () => this.#float() }, 'Ventana flotante'),
@@ -252,9 +253,21 @@ export class Live {
     const ui = this.#ui;
     const { analysis } = p;
     this.#root.classList.add('encendido');
-    const order = analysis?.action && DECIDED.includes(p.phase) ? analysis.label : '';
+    const hasAdvice = Boolean(analysis?.action && DECIDED.includes(p.phase));
+    const provisional = hasAdvice && p.busy;
+    const order = hasAdvice ? analysis.label : '';
+    ui.adviceStatus.hidden = !hasAdvice;
+    ui.adviceStatus.textContent = provisional
+      ? 'ESTIMACIÓN PROVISIONAL · SE ESTÁ AFINANDO'
+      : 'RECOMENDACIÓN ACTUALIZADA';
+    ui.adviceStatus.classList.toggle('provisional', provisional);
     ui.order.textContent = order;
-    ui.guide.textContent = p.message;
+    ui.order.classList.toggle('provisional', provisional);
+    ui.guide.textContent = hasAdvice
+      ? provisional
+        ? 'Primera estimación disponible. Farol seguirá afinándola con más simulaciones.'
+        : 'Análisis completado. Revisa las razones y las opciones comparadas.'
+      : p.message;
     ui.guide.classList.toggle('aviso', ALARM.includes(p.phase));
     ui.notes.replaceChildren(...(p.notes || []).map((n) => el('li', {}, n)));
 
@@ -263,7 +276,7 @@ export class Live {
     ui.review.textContent = verdict ? `Tu última jugada: ${verdict.text}` : '';
     this.#table.render(p.situation ? scene(p) : plainScene);
     this.#drawAnalysis(p);
-    this.#floating?.update(p, order, verdict);
+    this.#floating?.update({ ...p, message: ui.guide.textContent }, order, verdict);
     if (p.size) this.#drawPicture();
     this.#warn(ALARM.includes(p.phase));
     if (order && !p.busy && order !== this.#said && store.get('directo.voz', false)) speak(order);
@@ -300,20 +313,26 @@ export class Live {
     page.title = document.title;
     page.head.append(el('meta', { charset: 'utf-8' }), el('link', { rel: 'stylesheet', href: $('link[rel=stylesheet]').href }));
     page.body.className = 'flotante';
-    const order = el('p', { class: 'orden' });
+    const adviceStatus = el('p', { class: 'estado-consejo', role: 'status', hidden: true });
+    const order = el('p', { class: 'orden', 'aria-live': 'polite' });
     const guide = el('p', { class: 'guia', role: 'status' });
     const paper = el('div', { class: 'papel pensar' });
     const review = el('p', { class: 'guia repaso', hidden: true });
     const sheet = new Analysis(paper, { compact: true });
     // Los símbolos de las cartas y los iconos viven en la página principal: aquí hace falta una copia.
-    page.body.append($('svg').cloneNode(true), order, guide, review, paper,
+    page.body.append($('svg').cloneNode(true), adviceStatus, order, guide, review, paper,
       el('button', { type: 'button', class: 'discreto', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'));
     let leaving = false;
     this.#floating = {
       close: () => { leaving = true; pip.close(); },
       update: (p, text, verdict) => {
         page.body.classList.add('encendido');
+        const hasAdvice = Boolean(text && p.phase === 'consejo');
+        adviceStatus.hidden = !hasAdvice;
+        adviceStatus.textContent = p.busy ? 'PROVISIONAL · AFINANDO' : 'RECOMENDACIÓN ACTUALIZADA';
+        adviceStatus.classList.toggle('provisional', Boolean(p.busy && hasAdvice));
         order.textContent = text || (p.analysis && !p.analysis.action ? 'Espera' : '');
+        order.classList.toggle('provisional', Boolean(p.busy && hasAdvice));
         guide.textContent = p.message;
         guide.classList.toggle('aviso', ALARM.includes(p.phase));
         review.hidden = !verdict;
