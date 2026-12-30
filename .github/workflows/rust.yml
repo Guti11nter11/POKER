@@ -1,0 +1,17 @@
+name: Rust core
+on:
+  push:
+    paths:
+      - "motor/**"
+      - "agente/farol/modelos/plan.bin"
+      - ".github/workflows/rust.yml"
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Probar el motor principal
+        run: cargo test --manifest-path motor/Cargo.toml -p farol-core
