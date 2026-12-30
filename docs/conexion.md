@@ -36,6 +36,18 @@ async function contarAFarol(mano) {
 Espera a que termine un envío antes de hacer el siguiente, para que no lleguen desordenados. Hazlo solo en el
 navegador de quien lo haya activado, no en el de todos.
 
+### Si es un programa de escritorio y no una página
+
+Manda lo mismo por `POST` a `http://127.0.0.1:8787/api/mesa`, desde el ordenador del jugador, y añade tú la
+cabecera `Origin`. Vale cualquier dirección inventada, por ejemplo `http://mesa.local`, mientras sea la misma que
+el jugador escribe en Farol:
+
+```
+POST /api/mesa
+Origin: http://mesa.local
+Content-Type: application/json
+```
+
 ## La mano
 
 | Campo | Qué es |

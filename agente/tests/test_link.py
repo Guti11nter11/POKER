@@ -113,6 +113,7 @@ def test_explains_what_is_wrong(link, changes, message):
 def test_page_address():
     assert clean_origin("poker.example/mesa/3?x=1") == PAGE
     assert clean_origin("https://Poker.example:443/") == PAGE
+    assert clean_origin("http://mesa.local") == "http://mesa.local"
     assert clean_origin("http://192.168.1.20:3000/") == "http://192.168.1.20:3000"
     for bad in ("", None, 3, "file:///c:/mesa.html", "javascript:alert(1)", "https://", "http://a:b"):
         assert clean_origin(bad) is None, bad
