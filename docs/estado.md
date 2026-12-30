@@ -14,6 +14,29 @@
 - Está fuera de casa. Al volver mandará 2 o 3 capturas de la app (su turno con los botones, y con cartas en
   el centro). No hace falta esperarlas.
 
+## Prueba visual en Windows: incidencias comunicadas por el usuario (30-12-2026)
+
+En la primera prueba con la aplicación privada de escritorio, el usuario comunica:
+- La lectura visual falla algunas veces.
+- El análisis tarda demasiado.
+- La recomendación puede aparecer después de que el usuario ya haya pulsado una acción.
+- No está claro que las regiones y la lectura estén calibradas para esa mesa.
+
+Inspección inicial del código:
+- `pilot.py`: exige dos lecturas consecutivas con la misma clave antes de aceptar el turno; `MIN_CONFIDENCE = 0.8`; `PATIENCE = 2.0` s; `THINK = 2.0` s. El consejo final solo se publica al completar la simulación o alcanzar el límite.
+- `TableReader`: cuando no dispone de un perfil completo de la mesa, busca las cartas por toda la imagen seleccionada mediante una pirámide de escalas y vuelve a interpretar cada imagen que cambia.
+- `Profile.from_view()` existe, pero aún hay que verificar que la interfaz de la versión actual realmente cree y guarde un perfil útil en `%APPDATA%\\Farol\\mesa.json`; `learned` depende de que haya botones guardados en ese perfil.
+- El valor de confianza mostrado es una puntuación interna; todavía no está calibrado como probabilidad real de acierto para la aplicación privada.
+- Las pruebas visuales disponibles usan mesas sintéticas. Falta validarlas con capturas reales de la app privada.
+
+Siguiente trabajo:
+1. Obtener capturas de prueba de la app privada: turno del héroe con botones, turno de rivales, flop/turn/river y cambios de apuesta; usar fichas ficticias o tapar nombres si hace falta.
+2. Verificar y completar el flujo de calibración/perfil para cartas, bote, stacks, apuestas, asientos y botones.
+3. Medir por separado tiempo de captura, OCR, detección de cartas, reconstrucción de acciones y simulación.
+4. Reducir el coste de lectura repetida aprovechando regiones conocidas/perfil y evitando reprocesar elementos estables.
+5. Mostrar explícitamente estados provisionales y no presentar una recomendación como final hasta que la lectura y la situación estén validadas.
+6. Repetir pruebas en Windows con distintas resoluciones y escalas. No reducir umbrales de confianza ni tiempos de análisis sin comparar antes la precisión.
+
 ## Hecho
 
 - Motor completo, plan entrenado (150 vueltas) e instalado. 35 + 13 pruebas pasan.
