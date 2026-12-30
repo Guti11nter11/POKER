@@ -56,6 +56,31 @@ Validación pendiente:
 4. Si el primer consejo provisional cambia con frecuencia, revisar el tamaño inicial de muestra y la estabilidad estadística; no ocultar la incertidumbre para aparentar rapidez.
 5. Revisar la interfaz en monitor normal y ventana flotante: acción grande, estado de estabilidad, razones y comparativa de EV legibles sin tapar la mesa.
 
+## Auditoría y corrección del modo visual (30-12-2026)
+
+Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones propuestas sobre una rama separada:
+
+- **Recomendación provisional oculta:** el piloto visual publica la primera acción con `phase="pensando"`, pero la interfaz principal y la ventana flotante solo mostraban `phase="consejo"`. Se han cambiado ambas para mostrar la acción durante el afinado, marcada como provisional. La voz sigue reservada para una recomendación estable.
+- **Ritmo del lector visual:** `pilot.py` pasa de tandas cooperativas de 120 ms a 25 ms antes de volver a capturar la mesa. No es un plazo duro: cada llamada individual a WebAssembly no se puede interrumpir. No se han reducido las 4.000 simulaciones solicitadas por tanda.
+- **La seguridad no se ha rebajado:** se conservan las dos lecturas iguales, la confianza mínima 0,8, la paciencia de hasta 2 s ante lecturas dudosas y la distinción provisional/estable.
+- Se ha ampliado `test_shows_the_simulations_as_they_come` para comprobar que las tandas provisionales contienen una acción disponible, no solo cifras de progreso.
+- En el commit `c020f89`, la CI de Rust ya ejecutó correctamente 56 pruebas del motor (36 unitarias y 20 de API). Esa prueba es de Ubuntu y no valida la captura visual ni el rendimiento en el Windows del usuario.
+
+### Cuellos de botella visuales que siguen pendientes
+
+- `TableReader.read()` ejecuta `TextReader.find(img)` sobre toda la imagen en cada captura que cambia, incluso cuando hay un perfil de mesa. El detector de texto vuelve a procesar la imagen; la caché evita parte del reconocimiento repetido de líneas, pero no evita esa detección global.
+- Si no existe un perfil completo, `CardReader.scan(img)` busca cartas por toda la imagen usando varias escalas. Con perfil, las cartas se leen en regiones concretas y pueden aprovechar la caché.
+- `Profile.from_view()` existe y `Service` carga `%APPDATA%\\Farol\\mesa.json`, pero falta un flujo claro en la interfaz para revisar, confirmar y guardar una calibración válida. No se debe auto guardar una lectura dudosa como perfil.
+- El usuario ya recorta la zona de la mesa; falta validar las regiones con capturas reales de la aplicación privada. Sin ellas no es correcto ajustar el reconocimiento ni declarar que la calibración está terminada.
+
+### Próximos pasos de validación
+
+1. Ejecutar y completar la CI de Windows sobre la rama de corrección.
+2. Probar capturas de la aplicación privada, con nombres ocultos si se desea: turno del héroe con botones, cartas comunitarias y apuestas visibles.
+3. Medir por separado captura, detección de texto, detección de cartas, reconstrucción de acciones, cálculo y renderizado; registrar mediana y percentil 95.
+4. Diseñar una calibración guiada que permita confirmar cada región y guardar el perfil solo después de comprobarlo.
+5. Optimizar OCR y detección usando esas regiones confirmadas; comparar precisión contra el lector actual antes de sustituirlo.
+
 ## Hecho
 
 - Motor completo, plan entrenado (150 vueltas) e instalado. 35 + 13 pruebas pasan.
