@@ -35,15 +35,19 @@
   modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
 - `follower.acted` cambia la mano que ya se ha mandado a la página: conviene enviar una copia.
 - `__main__.py` abre `#piloto`; ahora la sección es `#directo`.
-- Nada se ha probado en un Windows, un Mac o un Android de verdad.
+- No se ha probado en el Windows real del usuario ni con la aplicación privada de su amigo. La rama ya incluye `.github/workflows/windows.yml`, que hace una comprobación automatizada en Windows, pero eso no sustituye la prueba con su mesa real.
 
 ## Decisión sobre la parte en directo
 
-La captura que mandó el usuario es, o es idéntica a, la mesa SNAP de 888poker (dinero real, desconocidos).
-Él dice que es una página privada de un amigo, contra bots. Como un lector para ese diseño funcionaría igual
-en la sala real, **no se adapta la visión, los clics ni el consejo en directo a esa pantalla**, y la elección
-de ventana (paso 4) se dejó sin subir. Alternativa ofrecida: que el amigo conecte su página con Farol. El
-diseño sí se ha llevado a nuestra propia mesa contra la máquina.
+
+
+Objetivo: probar Farol con esa aplicación privada. La vía preferida sigue siendo la conexión explícita
+`POST /api/mesa` (`docs/conexion.md`). Si el amigo no puede integrar el envío, se evaluará el lector visual
+local ya existente (`screen.py` + `vision/table.py`) sobre capturas de esa aplicación. No automatizar clics
+ni jugar por el usuario: Farol solo recomienda. Mantener el aviso visible para todos (`help_shown: true`) y
+enviar únicamente las cartas del héroe. Antes de ajustar la detección, pedir capturas de la aplicación real
+(su turno, apuestas y cartas comunitarias) y validarlas. No extrapolar esta configuración a otras salas o
+aplicaciones de póker.
 
 Hechos de POKER 2: 1 (todo dentro), 2 (página en el navegador) y 3 (barra de manera de jugar; altibajos por
 mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atrevido).
@@ -78,8 +82,10 @@ mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atre
 
 ### POKER 3
 
-**Mesa privada: descartada**, no la quiere: juega en la página que hizo su amigo programador. Dice que todos los
-jugadores saben que usará Farol y están de acuerdo. Sigue en pie la «Decisión sobre la parte en directo».
+**Mesa privada propia: no quiere crear otra**, porque juega en la aplicación de escritorio que hizo su amigo.
+Sí quiere probar una lectura visual local de esa aplicación privada si el amigo no puede integrar el envío.
+Todos los participantes conocen y aceptan el uso de Farol. Sigue en pie la decisión de probar primero la
+conexión documentada y, como alternativa, la visión local restringida a esa aplicación.
 
 **Hecho: conexión con la página del amigo** (`link.py`, `POST /api/mesa`, instrucciones en `docs/conexion.md`). La
 página manda la mano; exige `help_shown: true` (todos ven que juega con ayuda) y rechaza cartas ajenas. La sección
@@ -88,9 +94,10 @@ real. Falta que el amigo la conecte y **el paso 6, para que el usuario pueda abr
 
 5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
    (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).
-6. Entrega: `INICIAR.bat`, `iniciar.command` e `iniciar.sh` que instalen solos (con `uv`), pruebas en
-   GitHub Actions con Windows y macOS, README en español con nota de juego limpio, página publicada como
-   artefacto privado y ZIP para el usuario. La rama `main` está vacía: el enlace de descarga es el de esta rama.
+6. Entrega: `README.md` y `INICIAR.bat` ya existen, y `.github/workflows/windows.yml` comprueba el arranque
+   y las pruebas en un runner de Windows. Falta verificar la instalación en el Windows real del usuario,
+   comprobar un ZIP completo de entrega y decidir si hacen falta lanzadores y pruebas para macOS. La rama
+   `main` está vacía: el trabajo actual está en `claude/amazing-edison-xtceeu`.
 
 ### POKER 4
 
