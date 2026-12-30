@@ -232,3 +232,15 @@ def test_blind_source(brain, tmp_path):
     source.grab = broken
     pilot.run()
     assert told[-1]["phase"] == "ciego" and "móvil" in told[-1]["message"]
+
+
+def test_changing_the_style_mid_turn_thinks_again(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path, play=False)
+    for _ in range(4):
+        pilot.tick()
+    assert told[-1]["phase"] == "consejo" and "standard" not in told[-1]["analysis"]
+    pilot.options.style = {"risk": 2, "bluffs": 1, "hands": 1, "friends": "pagan"}
+    for _ in range(4):
+        pilot.tick()
+    assert told[-1]["phase"] == "consejo" and told[-1]["analysis"]["standard"]["cost_bb"] >= 0
+    assert source.clicks == []

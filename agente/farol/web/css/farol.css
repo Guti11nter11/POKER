@@ -370,6 +370,27 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .bloque { display: grid; gap: 12px; }
 .campo { display: grid; gap: 4px; font-weight: 600; font-size: 15px; }
 .campo small { font-weight: 450; font-size: 14px; color: var(--tinta-suave); }
+/* --- Mi manera de jugar --- */
+.estilo { display: grid; gap: 4px; padding: 12px 14px 8px; border-radius: 12px; background: rgb(43 6 18 / 0.45); }
+.estilo-titulo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 700; }
+.estilo-titulo output { font-size: 19px; font-weight: 760; color: var(--luz); }
+.carril { position: relative; }
+.carril input { display: block; }
+.extremos { display: flex; justify-content: space-between; margin-top: -6px; font-size: 14px; color: var(--claro-suave); }
+.estilo .explica { margin: 2px 0 0; font-size: 15px; line-height: 1.35; }
+.estilo summary { display: flex; align-items: center; min-height: 44px; font-size: 15px; font-weight: 650; cursor: pointer; }
+.estilo summary::before { content: ''; width: 7px; height: 7px; margin-inline-end: 10px; border: solid; border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate 0.2s; }
+.estilo details[open] summary::before { rotate: 45deg; }
+.estilo .tocado { white-space: pre; color: var(--luz); }
+.afinar { display: grid; gap: 4px; margin-bottom: 10px; font-size: 15px; }
+.estilo > .discreto { justify-self: start; margin-inline-start: -12px; }
+.papel .estilo { background: var(--naipe-sombra); }
+.papel .estilo-titulo output, .papel .estilo .tocado { color: var(--azul); }
+.papel .carril input::-webkit-slider-runnable-track { background: #c9b8b1; }
+.papel .carril input::-moz-range-track { background: #c9b8b1; }
+.papel .extremos { color: var(--tinta-suave); }
+.papel .estilo .discreto { color: var(--azul); }
+.papel .estilo .modos { background: var(--naipe); }
 .papel .modos { background: var(--naipe-sombra); }
 .papel .modos button { color: var(--tinta-suave); }
 .papel .modos button:hover { color: var(--tinta); }

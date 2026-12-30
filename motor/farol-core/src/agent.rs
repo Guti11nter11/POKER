@@ -10,11 +10,12 @@
 use crate::cards::{Card, COMBOS, COMBO_CLASS, COMBO_MASK, N_COMBOS};
 use crate::ctx::{context, options, Options, A_ALLIN, A_CALL, A_FOLD, A_SMALL, N_ACT};
 use crate::eval::Eval;
-use crate::game::{Act, State, MAXP, PREFLOP};
+use crate::game::{bit, Act, State, MAXP, PREFLOP};
 use crate::hands::{river_buckets, river_strength, Histogram, DEAD};
 use crate::model::{kind, respond, row_rank, spot, Oversize, Profile, KINDS, SPOTS};
 use crate::plan::{Plan, Probs};
 use crate::rng::Rng;
+use crate::style::{Style, Traits};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -491,11 +492,13 @@ pub struct Settings {
     pub seed: u64,
     /// Seguir simulando también las opciones ya descartadas, para dar cifras finas de todas.
     pub thorough: bool,
+    /// Manera de jugar elegida; de serie, la que más gana.
+    pub style: Style,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1, thorough: false }
+        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1, thorough: false, style: Style::default() }
     }
 }
 
@@ -506,6 +509,8 @@ pub struct Choice {
     pub ev: f32,
     /// Error estándar de esa media.
     pub se: f32,
+    /// Cuánto baila el resultado de una vez a otra (desviación típica), en fichas.
+    pub swing: f32,
     /// Probabilidad que le daba el plan entrenado.
     pub book: f32,
     pub samples: u32,
@@ -514,6 +519,8 @@ pub struct Choice {
 #[derive(Clone, Debug)]
 pub struct Decision {
     pub best: usize,
+    /// Lo que se haría jugando de manera estándar.
+    pub standard: usize,
     pub choices: Vec<Choice>,
     /// Probabilidad de ganar si se llega a enseñar cartas contra los rangos actuales (reparte empates).
     pub equity: f32,
@@ -537,6 +544,8 @@ pub struct Example {
 pub struct Tally {
     alive: Vec<bool>,
     sum: Vec<f64>,
+    /// Suma de cuadrados, para saber cuánto riesgo tiene cada opción.
+    squares: Vec<f64>,
     count: Vec<u32>,
     /// Medias por tanda, para estimar el error de las diferencias entre opciones.
     batches: Vec<Vec<f32>>,
@@ -668,23 +677,45 @@ impl<'a> Tracker<'a> {
         let o = options(s, 1.0);
         let book = self.book(&o).unwrap_or([0.0; N_ACT]);
         let cands = candidates(s, &o, raises, cfg.step.max(1));
-        self.simulate(cfg, &cands, tally)?;
         let pot = s.pot();
+        let bb = s.bb as f32;
+        let spare = cfg.style.allowance(pot as f32 / bb) * bb;
+        self.simulate(cfg, &cands, spare, tally)?;
         let choices: Vec<Choice> = cands
             .iter()
             .enumerate()
-            .map(|(i, &(act, a))| Choice {
-                act,
-                ev: (tally.sum[i] / tally.count[i].max(1) as f64) as f32,
-                se: std_err(&tally.batches[i], None),
-                book: book[a],
-                samples: tally.count[i],
+            .map(|(i, &(act, a))| {
+                let n = tally.count[i].max(1) as f64;
+                let ev = tally.sum[i] / n;
+                Choice {
+                    act,
+                    ev: ev as f32,
+                    se: std_err(&tally.batches[i], None),
+                    swing: (tally.squares[i] / n - ev * ev).max(0.0).sqrt() as f32,
+                    book: book[a],
+                    samples: tally.count[i],
+                }
             })
             .collect();
         let score = |i: usize| choices[i].ev + cfg.book_weight * pot as f32 * (choices[i].book + 0.02).ln();
         let alive = |&i: &usize| tally.alive[i];
-        let best = (0..cands.len()).filter(alive).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
-        Ok(Decision { best, choices, equity: tally.equity(), to_call: o.to_call, pot })
+        let standard = (0..cands.len()).filter(alive).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
+        let mut best = standard;
+        if !cfg.style.is_standard() {
+            let entering = s.street == PREFLOP && o.to_call > 0 && s.voluntary & bit(self.hero) == 0;
+            let weak = tally.equity() < 0.7 / s.in_hand.count_ones() as f32;
+            let liked = |i: usize| {
+                let c = &choices[i];
+                let t = Traits { variance: (c.swing / bb).powi(2), folds: c.act == Act::Fold, raises: matches!(c.act, Act::RaiseTo(_)) };
+                score(i) + bb * cfg.style.bonus(t, pot as f32 / bb, entering, weak)
+            };
+            best = (0..cands.len())
+                .filter(alive)
+                .filter(|&i| i == standard || choices[i].ev >= choices[standard].ev - spare)
+                .max_by(|&a, &b| liked(a).total_cmp(&liked(b)))
+                .unwrap();
+        }
+        Ok(Decision { best, standard, choices, equity: tally.equity(), to_call: o.to_call, pot })
     }
 
     /// Calcula cuántas veces gana el héroe contra los rangos actuales, aunque no sea su turno.
@@ -692,12 +723,13 @@ impl<'a> Tracker<'a> {
         if self.state.over || !self.state.is_in(self.hero) {
             return Err("el héroe ya no está en la mano".into());
         }
-        self.simulate(cfg, &[], tally)?;
+        self.simulate(cfg, &[], 0.0, tally)?;
         Ok(tally.equity())
     }
 
-    /// Juega `cfg.samples` manos más con cada opción que siga teniendo posibilidades.
-    fn simulate(&self, cfg: &Settings, cands: &[(Act, usize)], tally: &mut Tally) -> Result<(), String> {
+    /// Juega `cfg.samples` manos más con cada opción que siga teniendo posibilidades. `spare` son las
+    /// fichas que la manera de jugar permite ceder: las opciones que estén a esa distancia no se descartan.
+    fn simulate(&self, cfg: &Settings, cands: &[(Act, usize)], spare: f32, tally: &mut Tally) -> Result<(), String> {
         const BATCH: u32 = 250;
         let s = &self.state;
         let n = cands.len();
@@ -711,11 +743,12 @@ impl<'a> Tracker<'a> {
             .collect::<Result<_, _>>()?;
         let play = Playout { plan: self.plan, hero: self.hero, factors: &self.factors };
         if tally.sum.len() != n || tally.deals == 0 {
-            *tally = Tally { alive: vec![true; n], sum: vec![0.0; n], count: vec![0; n], batches: vec![vec![]; n], ..Default::default() };
+            *tally = Tally { alive: vec![true; n], sum: vec![0.0; n], squares: vec![0.0; n], count: vec![0; n], batches: vec![vec![]; n], ..Default::default() };
         }
         let mut done = 0;
         while done < cfg.samples && (cfg.thorough || !tally.settled()) {
             let mut part = vec![0f64; n];
+            let mut squares = vec![0f64; n];
             let mut got = 0;
             for _ in 0..BATCH {
                 let Some(d) = self.deal(&runouts, &opps, hole, &mut rng) else { continue };
@@ -743,7 +776,9 @@ impl<'a> Tracker<'a> {
                     }
                     let mut t = s.clone();
                     t.apply(act);
-                    part[i] += play.run(t, &d.rows, &d.rank, s.paid[hero], &mut Rng::new(seed)) as f64;
+                    let x = play.run(t, &d.rows, &d.rank, s.paid[hero], &mut Rng::new(seed)) as f64;
+                    part[i] += x;
+                    squares[i] += x * x;
                 }
             }
             done += BATCH;
@@ -754,13 +789,14 @@ impl<'a> Tracker<'a> {
             for i in 0..n {
                 if cfg.thorough || tally.alive[i] {
                     tally.sum[i] += part[i];
+                    tally.squares[i] += squares[i];
                     tally.count[i] += got;
                     tally.batches[i].push((part[i] / got as f64) as f32);
                 }
             }
             let rounds = tally.deals / BATCH;
             if n > 0 && rounds >= 8 && rounds % 4 == 0 {
-                drop_losers(tally, cfg.thorough);
+                drop_losers(tally, spare, cfg.thorough);
             }
         }
         Ok(())
@@ -820,12 +856,12 @@ fn std_err(b: &[f32], minus: Option<&[f32]>) -> f32 {
 
 /// Descarta las opciones que ya son claramente peores que la mejor. Con `again` se vuelven a juzgar
 /// todas, también las descartadas: solo tiene sentido si se han seguido simulando.
-fn drop_losers(t: &mut Tally, again: bool) {
+fn drop_losers(t: &mut Tally, spare: f32, again: bool) {
     let mean = |i: usize| (t.sum[i] / t.count[i].max(1) as f64) as f32;
     let judged: Vec<usize> = (0..t.alive.len()).filter(|&i| again || t.alive[i]).collect();
     let best = judged.iter().copied().max_by(|&a, &b| mean(a).total_cmp(&mean(b))).unwrap();
     for i in judged {
-        t.alive[i] = i == best || mean(best) - mean(i) <= 3.5 * std_err(&t.batches[best], Some(&t.batches[i]));
+        t.alive[i] = i == best || mean(best) - mean(i) - spare <= 3.5 * std_err(&t.batches[best], Some(&t.batches[i]));
     }
 }
 

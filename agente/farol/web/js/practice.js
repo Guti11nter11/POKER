@@ -2,6 +2,7 @@
 // duelo contra Farol y torneo con ciegas que suben.
 
 import { ActionBar } from './actions.js';
+import { style, styleBar } from './style.js';
 import { Analysis, judge } from './analysis.js';
 import { Log } from './log.js';
 import { $, el, money, openDialog, plural, randomSeed, signed, store, wait } from './util.js';
@@ -51,6 +52,8 @@ export class Practice {
       root, games: $('.juegos', root), state: $('.estado', root), actions: $('.acciones', root), pilot: $('.al-mando', root), next: $('.siguiente', root),
       toggle: $('.interruptor input', root), ask: $('.consejo', root), thinking: $('.pensar', root), settings: $('.ajustes', root),
     };
+    $('.mandos', root).append(styleBar());
+    style.watch(() => this.#restyle());
     this.#bar = new ActionBar(this.#ui.actions);
     this.#sheet = new Analysis(this.#ui.thinking);
     this.#sheet.replace(...idle());
@@ -340,6 +343,13 @@ export class Practice {
     // Si nadie espera el resultado, un fallo no debe quedar suelto: quien juega lo vuelve a pedir.
     study.result.catch(() => {});
     return study;
+  }
+
+  /** Ha cambiado la manera de jugar: si se estaba enseñando un consejo, se vuelve a pensar. */
+  #restyle() {
+    if (this.#farol || !this.#study.visible || !this.#study.result || this.#view?.over || this.#view?.to_act !== 0) return;
+    const study = this.#think(1200);
+    study.result.then((r) => { if (this.#study === study && !study.stop.signal.aborted) this.#bar.suggest(r.action); }, () => {});
   }
 
   #stopStudy() {

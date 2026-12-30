@@ -6,6 +6,7 @@
 // anteriores también cuenta.
 
 import { ActionBar } from './actions.js';
+import { style, styleBar } from './style.js';
 import { Analysis } from './analysis.js';
 import { pickCards } from './cards.js';
 import { $, el, money, openDialog, parseNumber, store } from './util.js';
@@ -30,6 +31,8 @@ export class Advisor {
       guide: $('.guia', root), actions: $('.acciones', root), modes: $('.modos', root), main: $('.paso', root),
       undo: $('.deshacer', root), fresh: $('.nueva', root), settings: $('.ajustes', root), thinking: $('.pensar', root),
     };
+    $('.mandos', root).append(styleBar());
+    style.watch(() => { if (this.#state?.decision) this.#guard(() => this.#rethink()); });
     this.#bar = new ActionBar(this.#ui.actions);
     this.#sheet = new Analysis(this.#ui.thinking);
     this.#table = makeTable($('.mesa', root), {
@@ -230,6 +233,17 @@ export class Advisor {
     this.#draw();
     this.#say(`Farol: ${decision.label.toLowerCase()}. ¿Qué has hecho tú?`);
     this.#bar.ask(view, this.#setup.bb / 2).then((action) => this.#guard(() => this.#played(hand, action)));
+    this.#bar.suggest(decision.action);
+  }
+
+  /** Ha cambiado la manera de jugar con el consejo ya dado: se vuelve a mirar la misma situación. */
+  async #rethink() {
+    const { hand } = this.#state;
+    const decision = await this.#brain.think(hand, { time: 1000, onUpdate: (r) => this.#sheet.show(r, { busy: true }) });
+    if (this.#state.hand !== hand || !this.#state.decision) return;
+    this.#state.decision = decision;
+    this.#sheet.show(decision);
+    this.#say(`Farol: ${decision.label.toLowerCase()}. ¿Qué has hecho tú?`);
     this.#bar.suggest(decision.action);
   }
 

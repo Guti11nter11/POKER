@@ -140,7 +140,8 @@ class Follower:
     def acted(self, action: str) -> None:
         """Apunta lo que acaba de hacer el héroe: es más fiable que deducirlo de la pantalla."""
         if self.hand:
-            self.hand["actions"] = [*self.hand["actions"], action]
+            # En una copia: la de antes puede estar todavía de camino a la página.
+            self.hand = {**self.hand, "actions": [*self.hand["actions"], action]}
 
     def close(self) -> None:
         """Da la mano por terminada y aprende de lo que ha hecho cada rival."""

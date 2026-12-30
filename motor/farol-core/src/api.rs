@@ -14,6 +14,7 @@ use crate::model::Profile;
 use crate::names::{describe, hand_name};
 use crate::plan::Plan;
 use crate::rng::Rng;
+use crate::style::{lean_towards, Style};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -246,12 +247,16 @@ pub struct ThinkOpts {
     /// Pensar en directo: se sigue con las simulaciones de la petición anterior si la situación es la
     /// misma, y se afinan las cifras de todas las opciones aunque la jugada ya esté clara.
     pub more: bool,
+    /// Manera de jugar elegida por la persona.
+    pub style: Style,
+    /// Cómo son sus amigos: normales, pagan, serios o locos.
+    pub friends: String,
 }
 
 impl Default for ThinkOpts {
     fn default() -> Self {
         let s = Settings::default();
-        ThinkOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None, more: false }
+        ThinkOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None, more: false, style: Style::default(), friends: String::new() }
     }
 }
 
@@ -263,7 +268,7 @@ thread_local! {
 /// Decide por el héroe y explica por qué. Si no es su turno, dice cómo va: cuántas veces ganaría y qué
 /// pueden llevar los demás, con `action` a `null` y sin opciones.
 pub fn think(plan: &Plan, h: &HandIn, opts: &ThinkOpts) -> Result<Value, String> {
-    let id = format!("{} {:?}", serde_json::to_string(h).map_err(|e| e.to_string())?, opts.raises);
+    let id = format!("{} {:?} {}", serde_json::to_string(h).map_err(|e| e.to_string())?, opts.raises, opts.friends);
     let (old, mut tally) = THOUGHT.take();
     if !opts.more || old != id {
         tally = Tally::default();
@@ -276,10 +281,11 @@ pub fn think(plan: &Plan, h: &HandIn, opts: &ThinkOpts) -> Result<Value, String>
 }
 
 fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Result<Value, String> {
-    let p = h.parse()?;
+    let mut p = h.parse()?;
+    p.profiles.iter_mut().for_each(|x| lean_towards(x, &opts.friends));
     let mut t = Tracker::new(plan, &p.hand, &p.profiles);
     t.replay(&p.hand.actions)?;
-    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, thorough: opts.more, ..Default::default() };
+    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, thorough: opts.more, style: opts.style, ..Default::default() };
     let s = &t.state;
     let bb = p.hand.bb as f32;
     let opponents: Vec<Value> = (0..s.n)
@@ -337,11 +343,20 @@ fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Res
                     "label": label(c.act),
                     "ev_bb": round(c.ev / bb, 3),
                     "error_bb": if c.act == Act::Fold { 0.0 } else { round(c.se / bb, 3) },
+                    "swing_bb": round(c.swing / bb, 1),
                     "book": round(c.book, 3),
                     "best": i == d.best,
                 })
             })
             .collect();
+        if !opts.style.is_standard() {
+            let usual = &d.choices[d.standard];
+            out["standard"] = json!({
+                "action": p.act_str(usual.act),
+                "label": label(usual.act),
+                "cost_bb": round(((usual.ev - best.ev) / bb).max(0.0), 3),
+            });
+        }
         out["reasons"] = json!(reasons(&d, s, &made, bb, odds, &opponents));
     }
     out["equity"] = json!(round(tally.equity(), 4));

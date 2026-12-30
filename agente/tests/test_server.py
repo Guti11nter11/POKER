@@ -137,3 +137,9 @@ def test_settings_are_cleaned():
     clean = clean_settings(json.loads(json.dumps(good)))
     assert clean["source"] == {"kind": "android", "monitor": 1, "serial": "abc", "region": [0, 0.1, 0.5, 0.5]}
     assert clean["blinds"] == [0.5, 1] and clean["margin"] == 0 and clean["max_hands"] == 40
+
+
+def test_playing_style_is_cleaned():
+    odd = clean_settings({"style": {"risk": 7, "bluffs": True, "hands": -1, "friends": "raros"}})["style"]
+    assert odd == {"risk": 0, "bluffs": 0, "hands": -1, "friends": "normales"}
+    assert clean_settings({"style": "x"}) == clean_settings({})

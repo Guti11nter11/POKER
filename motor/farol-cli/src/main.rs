@@ -9,6 +9,7 @@ mod train;
 use farol_core::agent::Settings;
 use farol_core::plan::{Plan, Table, K_PRE};
 use farol_core::hands::{Buckets, K_POST};
+use farol_core::style::Style;
 use std::collections::HashMap;
 
 const HELP: &str = "Uso: farol <orden> [--opción valor]
@@ -22,6 +23,7 @@ const HELP: &str = "Uso: farol <orden> [--opción valor]
              [--visitas-pre 10 --visitas-post 10]     (mínimo, en potencias de 2)
   simular    --plan plan.bin --mesa farol,amigo,pagador,maniaco,roca,serio
              [--repartos 500 --fichas 100 --simulaciones 2000 --hilos 4 --pronosticos si]
+             [--riesgo -2..2 --faroles -1..1 --manos -1..1]   manera de jugar de «farol»
              jugadores: farol, farol-sin-aprender, libro, amigo, pagador, maniaco, roca, serio, azar
 ";
 
@@ -120,6 +122,7 @@ fn main() {
                     samples: args.num("simulaciones", 2000),
                     boards: args.num("tableros", 60),
                     book_weight: args.num("peso-libro", base.book_weight),
+                    style: Style { risk: args.num("riesgo", 0), bluffs: args.num("faroles", 0), hands: args.num("manos", 0) },
                     ..base
                 },
                 threads,

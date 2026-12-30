@@ -53,13 +53,21 @@ function heading() {
     node: el('header', {}, title, note, count),
     update(result, { title: text, comment, busy }) {
       title.textContent = text;
-      const extra = comment || (busy ? '' : clarity(result.choices));
+      const extra = comment || (busy ? '' : leaning(result) || clarity(result.choices));
       note.textContent = extra;
       note.hidden = !extra;
       count.textContent = busy ? `Simulando: ${plural(result.samples, 'mano', 'manos')}` : `${plural(result.samples, 'mano simulada', 'manos simuladas')}`;
       count.classList.toggle('en-marcha', busy);
     },
   };
+}
+
+/** Qué se haría jugando estándar y cuánto se cede por la manera de jugar elegida. */
+function leaning({ action, standard }) {
+  if (!standard) return '';
+  if (standard.action === action) return 'Igual que jugando estándar.';
+  const what = `Estándar sería ${standard.label.toLowerCase()}.`;
+  return standard.cost_bb < 0.05 ? `${what} Rinden casi lo mismo.` : `${what} Tranquilo: cedes ${signed(standard.cost_bb).replace('+', '')} ciegas de media.`;
 }
 
 /** Cómo de clara es la decisión, según la ventaja sobre la segunda opción. */

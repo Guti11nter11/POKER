@@ -293,3 +293,35 @@ fn giant_bets_after_the_flop_get_little_action() {
     assert!(ev(&set, "r60") > ev(&set, "r1950"), "{set}");
     assert!(ev(&air, "r1950") < ev(&air, "x"), "{air}");
 }
+
+/// La manera de jugar inclina la balanza, pero nunca cede más de lo permitido.
+#[test]
+fn style_leans_without_giving_money_away() {
+    let base = hand(&[2000; 6], 0, "As Qd", "Qh 7h 2c", "f f f r50 f c x");
+    let think = |h: &Value, opts: Value| ask(json!({ "op": "think", "hand": h, "opts": opts })).unwrap();
+    let usual = think(&base, json!({ "seed": 5 }));
+    let same = think(&base, json!({ "seed": 5, "style": { "risk": 0 }, "friends": "normales" }));
+    assert_eq!(usual, same, "estándar tiene que ser lo de siempre");
+    // Una mano floja en primera posición: se tira siempre, por atrevido que uno se sienta.
+    let trash = hand(&[2000; 6], 3, "7h 2d", "", "");
+    let wild = json!({ "style": { "risk": 2, "bluffs": 1, "hands": 1 } });
+    assert_eq!(think(&trash, wild.clone())["action"], "f");
+    for cards in ["As Qd", "9h 8h", "Jc Ts", "5s 5d"] {
+        for style in [wild.clone(), json!({ "style": { "risk": -2, "bluffs": -1, "hands": -1 } })] {
+            let d = think(&hand(&[2000; 6], 3, cards, "", ""), style);
+            assert!(d["standard"]["cost_bb"].as_f64().unwrap() <= 0.8, "{cards}: {d}");
+        }
+    }
+}
+
+/// Con el todo dentro casi igual de rentable, el prudente evita jugarse toda la pila.
+#[test]
+fn careful_players_avoid_big_swings() {
+    let think = |risk: i32| {
+        let h = hand(&[1000; 6], 0, "Ah 9h", "Kh 7h 2c", "f f f r50 f c r60");
+        ask(json!({ "op": "think", "hand": h, "opts": { "style": { "risk": risk }, "seed": 3, "samples": 20000 } })).unwrap()
+    };
+    let swing = |d: &Value| d["choices"].as_array().unwrap().iter().find(|c| c["best"] == true).unwrap()["swing_bb"].as_f64().unwrap();
+    let (safe, bold) = (think(-2), think(2));
+    assert!(swing(&safe) <= swing(&bold), "{safe} {bold}");
+}

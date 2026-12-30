@@ -21,6 +21,7 @@ from .vision.profile import Profile
 DEFAULTS: dict[str, Any] = {
     "source": {"kind": "pantalla", "monitor": 1, "region": None, "serial": None},
     "blinds": None,
+    "style": {"risk": 0, "bluffs": 0, "hands": 0, "friends": "normales"},
     "margin": 1.5,
     "when_unsure": "avisar",
     "stop_loss": None,
@@ -33,6 +34,18 @@ def _number(value: Any, low: float, high: float) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
         return None
     return float(value)
+
+
+def _clean_style(data: Any) -> dict:
+    """La manera de jugar: riesgo de -2 a 2, faroles y manos de -1 a 1, y cómo son los amigos."""
+    out = dict(DEFAULTS["style"])
+    if isinstance(data, dict):
+        for key, top in (("risk", 2), ("bluffs", 1), ("hands", 1)):
+            value = _number(data.get(key), -top, top)
+            out[key] = int(value) if value is not None else 0
+        if data.get("friends") in ("normales", "pagan", "serios", "locos"):
+            out["friends"] = data["friends"]
+    return out
 
 
 def clean_settings(data: dict) -> dict:
@@ -53,6 +66,7 @@ def clean_settings(data: dict) -> dict:
         small, big = (_number(v, 0.001, 1e12) for v in blinds)
         if small and big and small <= big:
             out["blinds"] = [small, big]
+    out["style"] = _clean_style(data.get("style"))
     margin = _number(data.get("margin"), 0, 10)
     out["margin"] = DEFAULTS["margin"] if margin is None else margin
     out["when_unsure"] = "pasar" if data.get("when_unsure") == "pasar" else "avisar"
@@ -227,6 +241,7 @@ class Service:
     def _apply(self, pilot: Pilot) -> None:
         o, s = pilot.options, self.settings
         o.blinds = tuple(s["blinds"]) if s["blinds"] else None
+        o.style = dict(s["style"])
         o.margin, o.when_unsure = s["margin"], s["when_unsure"]
         o.stop_loss, o.max_hands = s["stop_loss"], s["max_hands"]
         o.amount_field, o.slider = self.profile.amount_field, self.profile.slider

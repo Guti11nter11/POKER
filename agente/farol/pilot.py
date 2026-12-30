@@ -60,6 +60,8 @@ class Thought:
     raises: list[float] | None
     since: float
     result: dict | None = None
+    #: Manera de jugar con la que se pensó.
+    style: dict | None = None
     done: bool = False
 
 
@@ -75,6 +77,8 @@ class Options:
     #: Dejar de jugar al perder tantas ciegas o tras tantas manos.
     stop_loss: float | None = None
     max_hands: int | None = None
+    #: Manera de jugar elegida en la página; sin poner, la estándar.
+    style: dict | None = None
     #: Cuánto se piensa cada jugada, en segundos; sin poner, lo normal de cada modo.
     think: float | None = None
     #: Dónde se escribe o se arrastra la cantidad, si la app lo permite. En proporción a la captura.
@@ -184,7 +188,8 @@ class Pilot:
         """Una tanda de simulaciones, que se suma a las anteriores si la situación es la misma."""
         end = time.monotonic() + SLICE
         while True:
-            result = self.brain.think(hand, samples=4_000, more=True, ranges=True, raises=raises)
+            style = self.options.style
+            result = self.brain.think(hand, samples=4_000, more=True, ranges=True, raises=raises, style=style)
             if self._settled(result) or time.monotonic() > end:
                 return result
 
@@ -227,13 +232,17 @@ class Pilot:
             self._thought = Thought(key, situation, self._sizes(view, situation), now)
         thought = self._thought
         situation = thought.situation
+        if thought.style != self.options.style:
+            # Han cambiado la manera de jugar a media jugada: se vuelve a pensar.
+            thought.style, thought.done, thought.since = self.options.style, False, now
         if not thought.done:
             decision = thought.result = self._simulate(situation.hand, thought.raises)
             limit = self.options.think or (THINK_PLAYING if self.options.play else THINK_ADVISING)
             thought.done = self._settled(decision) or time.monotonic() - thought.since > limit
             if not thought.done:
                 table = self._table()
-                self._tell("pensando", "Simulando…", situation=table, analysis=decision, busy=True, notes=situation.notes)
+                self._tell("pensando", "Simulando…", situation=table, analysis=decision, busy=True,
+                           notes=situation.notes)
                 return 0.0
         decision = thought.result
         if self._limit_reached():
@@ -256,8 +265,9 @@ class Pilot:
         margin = self.options.margin
         deadline = time.monotonic() + margin
         waiting = None
+        style = self.options.style
         while (left := deadline - time.monotonic()) > 0:
-            if self._stop.wait(min(left, 0.1)) or not self.options.play:
+            if self._stop.wait(min(left, 0.1)) or not self.options.play or self.options.style != style:
                 return False
             if self.source.stop_requested():
                 self.set_play(False, "Parado: has llevado el ratón a la esquina.")

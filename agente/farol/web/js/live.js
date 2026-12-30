@@ -3,6 +3,7 @@
 
 import { Analysis } from './analysis.js';
 import { modeSwitch } from './mode.js';
+import { style, styleBar } from './style.js';
 import { $, el, icon, openDialog, parseNumber, store, svg } from './util.js';
 
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
@@ -20,6 +21,7 @@ export class Live {
   /** Modo elegido antes de sentarse. Siempre se empieza en manual. */
   #auto = false;
   #floating = null;
+  #style = styleBar();
   #frame = { shown: -1, loading: false };
   #alarmed = false; #said = null; #drawn = null;
   onHistory = () => {};
@@ -27,6 +29,7 @@ export class Live {
   constructor(root, makeTable) {
     this.#root = root;
     this.#makeTable = makeTable;
+    style.watch((value) => this.#send({ do: 'ajustes', settings: { style: value } }));
     if (LOCAL) this.#connect();
     else root.replaceChildren(remote());
   }
@@ -69,9 +72,13 @@ export class Live {
 
   #receive(message) {
     if (message.type === 'estado') {
+      const before = this.#status;
       this.#status = message;
       this.#pilot = message.pilot;
-      this.#draw();
+      // Al conectar manda lo guardado en el programa; después, lo que se mueva en la barra.
+      if (!before) style.set(message.settings.style);
+      // Si solo ha cambiado la manera de jugar, la barra ya lo enseña: redibujar la soltaría de la mano.
+      if (!before || message.running || shape(before) !== shape(message)) this.#draw();
       this.onHistory();
     } else if (message.type === 'fuentes') {
       this.#sources = message;
@@ -133,7 +140,7 @@ export class Live {
     const detail = { ventana: () => this.#windows(source, change), pantalla: () => this.#screens(source, change), android: () => this.#phones(source, change) }[source.kind];
     return sheet('¿Ya estás en la mesa?',
       el('p', {}, 'Abre tu aplicación de póker, siéntate y dale al botón. Hasta entonces Farol no mira nada.'),
-      mode.node, start,
+      mode.node, this.#style, start,
       el('p', { class: 'parte', role: 'status' }),
       el('label', { class: 'campo', for: 'donde' }, el('span', {}, 'Dónde está la partida'), where),
       detail?.(),
@@ -230,7 +237,7 @@ export class Live {
       sight: el('p', { class: 'comentario' }),
     };
     this.#root.replaceChildren(el('div', { class: 'partida' },
-      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.order, ui.guide, ui.margin, ui.notes, ui.windows, ui.mode.node,
+      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.order, ui.guide, ui.margin, ui.notes, ui.windows, ui.mode.node, this.#style,
         el('div', { class: 'fila-farol' },
           el('button', { type: 'button', class: 'discreto levantarse', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'),
           canFloat && el('button', { type: 'button', class: 'discreto', onclick: () => this.#float() }, 'Ventana flotante'),
@@ -430,6 +437,9 @@ export class Live {
     openDialog('Ajustes de la partida', form);
   }
 }
+
+/** Un estado sin la manera de jugar, para saber si ha cambiado algo más. */
+const shape = (status) => JSON.stringify({ ...status, settings: { ...status.settings, style: null } });
 
 // --- Piezas ---------------------------------------------------------------------------------------
 

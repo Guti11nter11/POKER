@@ -111,17 +111,17 @@ pub fn play(players: &mut [Box<dyn Player + '_>], who: &[usize], stacks: &[i32],
     (0..n).map(|p| won[p] - s.paid[p] as f64).collect()
 }
 
-/// Media y error estándar de cada jugador, en ciegas grandes cada 100 manos, y los pronósticos de Farol.
-pub fn run(m: &Match) -> (Vec<(f64, f64)>, Forecast) {
+/// Media y error estándar de cada jugador, en ciegas grandes cada 100 manos, cuánto baila cada mano, y los pronósticos de Farol.
+pub fn run(m: &Match) -> (Vec<(f64, f64, f64)>, Forecast) {
     let n = m.names.len();
     let next = AtomicUsize::new(0);
-    let acc = Mutex::new((vec![(0f64, 0f64, 0usize); n], Forecast::default()));
+    let acc = Mutex::new((vec![(0f64, 0f64, 0usize, 0f64); n], Forecast::default()));
     std::thread::scope(|sc| {
         for _ in 0..m.threads {
             sc.spawn(|| {
                 let mut players: Vec<_> =
                     m.names.iter().map(|x| make(x, m.plan, m.cfg, n).unwrap_or_else(|| panic!("jugador desconocido: {x}"))).collect();
-                let mut local = vec![(0f64, 0f64, 0usize); n];
+                let mut local = vec![(0f64, 0f64, 0usize, 0f64); n];
                 loop {
                     let d = next.fetch_add(1, Ordering::Relaxed);
                     if d >= m.deals {
@@ -137,6 +137,7 @@ pub fn run(m: &Match) -> (Vec<(f64, f64)>, Forecast) {
                         let res = play(&mut players, &who, &stacks, (d % n) as u8, &deck, &mut rng);
                         for p in 0..n {
                             sum[who[p]] += res[p];
+                            local[who[p]].3 += (res[p] / 100.0).powi(2);
                         }
                     }
                     for (l, &x) in local.iter_mut().zip(&sum) {
@@ -152,6 +153,7 @@ pub fn run(m: &Match) -> (Vec<(f64, f64)>, Forecast) {
                     t.0 += l.0;
                     t.1 += l.1;
                     t.2 += l.2;
+                    t.3 += l.3;
                 }
                 players.iter().filter_map(|p| p.forecast()).for_each(|f| a.1.merge(f));
             });
@@ -160,9 +162,9 @@ pub fn run(m: &Match) -> (Vec<(f64, f64)>, Forecast) {
     let (a, forecast) = acc.into_inner().unwrap();
     let results = a
         .iter()
-        .map(|&(s, q, k)| {
+        .map(|&(s, q, k, sq)| {
             let mean = s / k as f64;
-            (mean, ((q / k as f64 - mean * mean) / (k as f64 - 1.0)).sqrt())
+            (mean, ((q / k as f64 - mean * mean) / (k as f64 - 1.0)).sqrt(), (sq / (k * n) as f64).sqrt())
         })
         .collect();
     (results, forecast)
@@ -172,8 +174,8 @@ pub fn report(m: &Match) {
     let t = std::time::Instant::now();
     let (r, forecast) = run(m);
     println!("{} manos ({} repartos × {} asientos), {} ciegas por jugador, {:.0} s", m.deals * m.names.len(), m.deals, m.names.len(), m.depth, t.elapsed().as_secs_f64());
-    for (name, (mean, se)) in m.names.iter().zip(&r) {
-        println!("  {name:<20} {mean:>8.1} bb/100  ± {:.1}", 1.96 * se);
+    for (name, (mean, se, swing)) in m.names.iter().zip(&r) {
+        println!("  {name:<20} {mean:>8.1} bb/100  ± {:<7.1} altibajos {swing:>5.1} bb por mano", 1.96 * se);
     }
     if m.forecast {
         println!("  Lo que Farol esperaba de cada jugada y lo que ganó, en ciegas:");

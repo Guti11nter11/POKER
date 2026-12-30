@@ -1,5 +1,6 @@
 // Cliente del cerebro: cada petición es una promesa que resuelve el hilo de `brain-worker.js`.
 
+import { style } from './style.js';
 import { randomSeed, wait } from './util.js';
 
 /** Lo que dura cada tanda de simulaciones y cada cuánto se enseñan, en milisegundos. */
@@ -54,7 +55,7 @@ export class Brain {
     let samples = 4000;
     for (;;) {
       const before = performance.now();
-      const result = await this.call('think', { hand, opts: { samples, raises, ranges: true, more: true, seed: randomSeed() } });
+      const result = await this.call('think', { hand, opts: { samples, raises, ranges: true, more: true, seed: randomSeed(), ...style.options() } });
       const now = performance.now();
       if (signal?.aborted || now - start >= time || result.samples >= MAX_SAMPLES) return result;
       onUpdate(result);
