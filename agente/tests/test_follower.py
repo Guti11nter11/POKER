@@ -1,0 +1,148 @@
+"""El seguidor de manos: de lecturas sueltas de la mesa a la mano completa."""
+
+import copy
+import random
+
+import pytest
+from fake_app import FakeApp
+
+from farol.follower import Follower, Unsure, blinds_from_bets, read_blinds
+from farol.storage import Rivals
+
+
+@pytest.fixture
+def follower(brain, tmp_path):
+    return Follower(brain, Rivals(tmp_path / "rivales.json"))
+
+
+def hero_policy(rng, state):
+    legal = state["legal"]
+    if rng.random() < 0.2 and legal["min_raise"] is not None:
+        return f"r{min(legal['max_raise'], legal['min_raise'] * rng.choice([1, 1.5, 2])):g}"
+    if legal["to_call"] == 0:
+        return "x"
+    return rng.choice(["c", "c", "f"])
+
+
+def check(situation, app):
+    """La situación deducida coincide con la real en todo lo que importa para decidir."""
+    real, got = app.state, situation.view
+    assert got["to_act"] == 0
+    assert got["street"] == real["street"]
+    assert got["legal"]["to_call"] == pytest.approx(real["legal"]["to_call"], abs=0.02)
+    assert got["pot"] == pytest.approx(real["pot"], abs=0.05)
+    assert [p["folded"] for p in got["players"]] == [p["folded"] for p in real["players"]]
+    assert [p["stack"] for p in got["players"]] == pytest.approx([p["stack"] for p in real["players"]], abs=0.05)
+
+
+@pytest.mark.parametrize("players", [2, 3, 6, 9])
+@pytest.mark.parametrize("watch", ["cada acción", "solo mi turno"])
+def test_follows_real_hands(brain, follower, players, watch):
+    app = FakeApp(brain, players, seed=players)
+    app.pot_has_bets = players != 3
+    rng = random.Random(7)
+    checked = 0
+    for _ in range(12):
+        app.new_hand()
+        while not app.state["over"]:
+            if app.state["to_act"] == 0:
+                situation = follower.update(app.view())
+                check(situation, app)
+                checked += 1
+                action = hero_policy(rng, app.state)
+                app.apply(action)
+                follower.acted(action)
+            else:
+                app.bot_acts()
+                if watch == "cada acción" and not app.state["over"]:
+                    follower.update(app.view())
+    assert checked > 8
+
+
+def test_missing_details_still_give_the_right_price(brain, follower):
+    """Sin nombres, sin fichas, sin repartidor y sin una apuesta: manda el precio del botón."""
+    app = FakeApp(brain, 6, seed=3)
+    rng = random.Random(1)
+    done = 0
+    for _ in range(25):
+        app.new_hand()
+        while app.step():
+            view = copy.deepcopy(app.view())
+            view.pot = None
+            view.hero_dealer = False
+            for s in view.seats:
+                s.name, s.dealer = None, False
+                s.stack = s.stack if rng.random() < 0.5 else None
+                s.bet = s.bet if rng.random() < 0.7 else 0.0
+            situation = follower.update(view)
+            assert situation.view["legal"]["to_call"] == pytest.approx(app.state["legal"]["to_call"], rel=0.021)
+            assert situation.view["street"] == app.state["street"]
+            done += 1
+            action = hero_policy(rng, app.state)
+            app.apply(action)
+            follower.acted(action)
+    assert done > 25
+
+
+def test_new_hand_and_misread_card(brain, follower):
+    app = FakeApp(brain, 4, seed=5)
+    follower.fixed_blinds = (app.sb, app.bb)
+    while not (app.step() and app.state["street"] == "flop"):
+        if app.state["over"]:
+            app.new_hand()
+        else:
+            app.apply("c" if app.state["legal"]["to_call"] else "x")
+    view = app.view()
+    follower.update(view)
+    before = follower.hand["actions"]
+    # Con la misma mesa delante, una carta distinta es un error de lectura: la mano sigue.
+    wrong = copy.deepcopy(view)
+    free = next(c for c in ("2c", "3c", "4c", "5c") if c not in view.hole + view.board)
+    wrong.hole[0] = free
+    follower.update(wrong)
+    assert follower.hand["actions"] == before and follower.hands_seen == 0
+    # Sin cartas en la mesa sí es otra mano.
+    app.state["over"] = True
+    app.new_hand()
+    app.step()
+    follower.update(app.view())
+    assert follower.hands_seen == 1
+
+
+def test_refuses_what_does_not_add_up(brain, follower):
+    app = FakeApp(brain, 3, seed=9)
+    app.step()
+    view = app.view()
+    for s in view.seats:
+        s.in_hand = False
+    with pytest.raises(Unsure, match="ningún rival"):
+        follower.update(view)
+
+
+def test_learns_from_each_rival(brain, follower):
+    app = FakeApp(brain, 6, seed=11)
+    for _ in range(16):
+        app.new_hand()
+        while not app.state["over"]:
+            if app.state["to_act"] == 0:
+                action = "x" if app.state["legal"]["to_call"] == 0 else "f"
+                follower.update(app.view())
+                app.apply(action)
+                follower.acted(action)
+            else:
+                app.bot_acts()
+                if not app.state["over"]:
+                    follower.update(app.view())
+    follower.close()
+    known = {r["name"]: r for r in follower.rivals.all()}
+    assert set(known) == {"Ana", "Luis", "Marta", "Paco", "Nuria"}
+    assert all(r["profile"]["stats"]["hands"] >= 12 and r["label"] for r in known.values())
+
+
+def test_blinds():
+    assert read_blinds(["Mesa 3", "Ciegas: 10/20"]) == (10, 20)
+    assert read_blinds(["Blinds 1.000/2.000 Ante 200"]) == (1000, 2000)
+    assert read_blinds(["0,05 / 0,10 €"]) == (0.05, 0.1)
+    assert read_blinds(["12/30/2026", "Ana 1/2 manos ganadas esta semana"]) is None
+    assert blinds_from_bets([0, 25, 50, 150]) == (25, 50)
+    assert blinds_from_bets([0, 50, 0]) is None

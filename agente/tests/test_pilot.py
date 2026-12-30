@@ -1,0 +1,200 @@
+"""El piloto jugando contra una app de mentira: lee, decide, pulsa y se frena cuando debe."""
+
+import time
+
+import numpy as np
+import pytest
+from fake_app import FakeApp
+
+from farol import pilot as pilot_module
+from farol.pilot import Options, Pilot
+from farol.screen import SourceError
+from farol.storage import Rivals
+from farol.vision.types import Box
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    """La app de mentira responde al instante: no hace falta esperar como con una de verdad."""
+    monkeypatch.setattr(pilot_module, "REACTION", 0.3)
+    monkeypatch.setattr(pilot_module, "PATIENCE", 0.0)
+    monkeypatch.setattr(pilot_module.threading.Event, "wait", lambda self, t=None: self.is_set(), raising=False)
+
+
+class FakeSource:
+    """Hace de pantalla y de lector: la imagen solo lleva un número que cambia cuando cambia la mesa."""
+
+    name = "app de mentira"
+
+    def __init__(self, app):
+        self.app = app
+        self.clicks = []
+        self.version = 0
+        self.dead = False
+        self.moving = self.corner = False
+        self.confidence = 0.98
+        self.sizing = None
+        self.view = app.view()
+
+    def refresh(self):
+        self.version += 1
+        self.view = self.app.view()
+        self.view.confidence = self.confidence
+        raises = self.view.buttons.get("raise") or self.view.buttons.get("bet")
+        if raises and self.sizing is not None:
+            legal = self.app.state["legal"]
+            amount = min(max(self.sizing, legal["min_raise"]), legal["max_raise"])
+            self.view.buttons[raises.kind] = type(raises)(raises.kind, f"Subir a {amount:g}", raises.box, amount)
+
+    # Fuente
+    def grab(self):
+        return np.full((4, 4, 3), self.version % 251, np.uint8)
+
+    def click(self, x, y):
+        self.clicks.append((x, y))
+        if self.dead:
+            return
+        for b in self.view.buttons.values():
+            if b.box.x <= x <= b.box.x + b.box.w and b.box.y <= y <= b.box.y + b.box.h:
+                self.press(b)
+                return
+        raise AssertionError(f"pulsación fuera de los botones: {x}, {y}")
+
+    def press(self, button):
+        action = {"fold": "f", "check": "x", "call": "c"}.get(button.kind) or f"r{button.amount:g}"
+        self.app.apply(action)
+        self.sizing = None
+        self.advance()
+
+    def advance(self):
+        while not self.app.step():
+            self.app.new_hand()
+        self.refresh()
+
+    def drag(self, start, end):
+        legal = self.app.state["legal"]
+        f = (end[0] - 100) / 200
+        # Una barra que no es lineal: hay que ir corrigiendo.
+        self.sizing = round(legal["min_raise"] + (legal["max_raise"] - legal["min_raise"]) * f**1.5)
+        self.refresh()
+
+    def type_text(self, x, y, text):
+        self.sizing = float(text)
+        self.refresh()
+
+    def user_active(self):
+        return self.moving
+
+    def stop_requested(self):
+        return self.corner
+
+    # Lector
+    def interpret(self, img):
+        return self.view
+
+
+def make(brain, tmp_path, players=6, seed=2, **options):
+    source = FakeSource(FakeApp(brain, players, seed=seed))
+    source.advance()
+    told, hands = [], []
+    options = Options(**{"play": True, "margin": 0, "samples": 400, "blinds": (10, 20), **options})
+    pilot = Pilot(source, source, brain, Rivals(tmp_path / "r.json"), options, told.append, hands.append)
+    return pilot, source, told, hands
+
+
+@pytest.mark.parametrize("players", [2, 6])
+def test_plays_hands_by_itself(brain, tmp_path, players):
+    pilot, source, told, hands = make(brain, tmp_path, players)
+    start = source.app.hands
+    for _ in range(400):
+        pilot.tick()
+        if source.app.hands >= start + 15:
+            break
+    assert source.app.hands >= start + 15
+    assert len(source.clicks) >= 15
+    # Tras la última mano terminada, las cuentas del piloto cuadran con las fichas de verdad.
+    assert len(hands) >= 12
+    phases = {s["phase"] for s in told}
+    assert "atascado" not in phases and "duda" not in phases, [
+        s["message"] for s in told if s["phase"] in ("atascado", "duda")
+    ]
+
+
+def test_only_watches_when_not_playing(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path, play=False)
+    for _ in range(6):
+        pilot.tick()
+    assert source.clicks == []
+    assert told[-1]["phase"] == "consejo" and told[-1]["decision"]["label"]
+
+
+def test_does_not_press_without_a_clear_reading(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path)
+    source.confidence = 0.5
+    source.refresh()
+    for _ in range(6):
+        pilot.tick()
+    assert source.clicks == [] and told[-1]["phase"] == "duda"
+    # Con la opción de pasar o retirarse, sí se quita de en medio.
+    pilot.options.when_unsure = "pasar"
+    pilot.tick()
+    assert len(source.clicks) == 1
+
+
+def test_stops_when_told(brain, tmp_path):
+    pilot, source, _, _ = make(brain, tmp_path)
+    source.corner = True
+    pilot.tick()
+    assert not pilot.options.play and source.clicks == []
+
+    # Mientras la persona usa el ratón, espera; al soltarlo, juega.
+    pilot, source, told, _ = make(brain, tmp_path, margin=0.05)
+    source.moving = True
+    released = time.monotonic() + 0.3
+    source.user_active = lambda: time.monotonic() < released
+    while not source.clicks:
+        pilot.tick()
+    assert time.monotonic() >= released
+    assert any("ratón" in s["message"] for s in told)
+
+
+def test_gives_up_if_the_app_does_not_answer(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path)
+    source.dead = True
+    for _ in range(12):
+        pilot.tick()
+    assert told[-1]["phase"] == "atascado"
+    assert len(source.clicks) == pilot_module.MAX_PRESSES
+
+
+@pytest.mark.parametrize("tool", ["amount_field", "slider"])
+def test_adjusts_the_raise(brain, tmp_path, tool):
+    """Con casilla o con barra, la subida que se pulsa es la que se había decidido."""
+    pilot, source, _, _ = make(brain, tmp_path, **{tool: Box(100, 500, 200, 10)})
+    legal = source.app.state["legal"]
+    target = round(legal["min_raise"] * 2.3)
+    pilot.tick()
+    situation = pilot.follower.update(source.view)
+    done = pilot._press_raise(f"r{target}", situation, source.view)
+    assert float(done[1:]) == pytest.approx(target, rel=pilot_module.NEAR + 0.001)
+
+
+def test_limits(brain, tmp_path):
+    pilot, _, told, _ = make(brain, tmp_path, max_hands=3)
+    for _ in range(200):
+        pilot.tick()
+        if not pilot.options.play:
+            break
+    assert pilot.state["hands"] == 3 and "3 manos" in told[-1]["message"]
+
+
+def test_blind_source(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path)
+
+    def broken():
+        pilot.stop()
+        raise SourceError("No encuentro el móvil.")
+
+    source.grab = broken
+    pilot.run()
+    assert told[-1]["phase"] == "ciego" and "móvil" in told[-1]["message"]

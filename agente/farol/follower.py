@@ -1,0 +1,395 @@
+"""Sigue una mano a partir de lecturas sueltas de la mesa.
+
+La visión dice qué hay en la pantalla en un instante; el motor necesita la mano entera: quién
+empezó con cuánto y qué ha hecho cada uno. Aquí se casa lo uno con lo otro. Regla de oro: si lo que
+se ve no cuadra (sobre todo, lo que cuesta seguir), se dice en vez de inventarlo.
+"""
+
+from __future__ import annotations
+
+import re
+import statistics
+from dataclasses import dataclass, field
+
+from .brain import Brain, BrainError
+from .storage import Rivals
+from .vision.types import Seat, TableView
+
+STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
+
+
+class Unsure(Exception):
+    """Lo que se ve no cuadra. El mensaje, en español, se enseña al usuario."""
+
+
+@dataclass
+class Player:
+    """Un sitio de la mesa durante la mano. El 0 es siempre el héroe."""
+
+    name: str
+    center: tuple[float, float] | None
+    #: Fichas al empezar la mano, y si se han supuesto porque no se veían.
+    stack: float
+    guessed: bool = False
+
+
+@dataclass
+class Situation:
+    """La mano tal como la entiende Farol, lista para preguntar al motor."""
+
+    hand: dict
+    view: dict
+    #: Cuánto ha habido que forzar lo leído para que cuadre: 0 si todo encaja, 1 o más si falta algo.
+    doubt: float
+    #: Cosas que se han tenido que suponer, para contárselas al usuario.
+    notes: list[str] = field(default_factory=list)
+
+
+def same_amount(a: float, b: float) -> bool:
+    return abs(a - b) <= max(0.02 * max(abs(a), abs(b)), 0.011)
+
+
+NUMBER = r"\d[\d.,]*\s*[kKmM]?"
+LABELLED = re.compile(
+    rf"(?:ciegas?|blinds?|nivel|level|stakes|nlh?e?)\D{{0,14}}({NUMBER})\s*[/|-]\s*({NUMBER})", re.IGNORECASE
+)
+PLAIN = re.compile(rf"^\D{{0,8}}({NUMBER})\s*/\s*({NUMBER})\D{{0,6}}$")
+
+
+def read_blinds(texts: list[str]) -> tuple[float, float] | None:
+    """Busca un rótulo del tipo «Ciegas 10/20» entre los textos de la mesa."""
+    for pattern in (LABELLED, PLAIN):
+        for text in texts:
+            if m := pattern.search(text):
+                from .vision.text import parse_amount
+
+                sb, bb = parse_amount(m[1]), parse_amount(m[2])
+                if sb and bb and 1.4 <= bb / sb <= 3.1:
+                    return sb, bb
+    return None
+
+
+def blinds_from_bets(bets: list[float]) -> tuple[float, float] | None:
+    """Las dos apuestas más pequeñas del principio de la mano, si una es más o menos el doble de la otra."""
+    seen = sorted({b for b in bets if b > 0})
+    if len(seen) >= 2 and 1.4 <= seen[1] / seen[0] <= 3.1:
+        return seen[0], seen[1]
+    return None
+
+
+class Follower:
+    def __init__(self, brain: Brain, rivals: Rivals, fixed_blinds: tuple[float, float] | None = None):
+        self.brain = brain
+        self.rivals = rivals
+        self.fixed_blinds = fixed_blinds
+        self.blinds: tuple[float, float] | None = None
+        self.players: list[Player] = []
+        #: La mano según el motor y su reparto inicial, para poder rehacerla.
+        self.hand: dict | None = None
+        self._start: dict | None = None
+        #: Quién puede ser el repartidor, del más al menos probable. Solo uno si se ha visto su ficha.
+        self._dealers: list[int] = [0]
+        #: Sitio de quien repartió la mano anterior: `None` si no se sabe, "héroe" si fue él.
+        self._last_button: tuple[float, float] | str | None = None
+        #: Si el bote que enseña la app ya cuenta las apuestas de la ronda. `None` = aún no se sabe.
+        self._pot_has_bets: bool | None = None
+        #: Manos empezadas y manos terminadas.
+        self.opened = 0
+        self.hands_seen = 0
+
+    # --- Una lectura nueva ------------------------------------------------------------------------
+
+    def update(self, view: TableView) -> Situation | None:
+        """Incorpora una lectura. Devuelve la situación si es el turno del héroe y todo cuadra."""
+        if self._is_new_hand(view):
+            self.close()
+            self._open(view)
+        if self.hand is None:
+            return None
+        if len(view.hole) == 2:
+            self._set_hole(view.hole)
+        return self._follow(view)
+
+    def acted(self, action: str) -> None:
+        """Apunta lo que acaba de hacer el héroe: es más fiable que deducirlo de la pantalla."""
+        if self.hand:
+            self.hand["actions"] = [*self.hand["actions"], action]
+
+    def close(self) -> None:
+        """Da la mano por terminada y aprende de lo que ha hecho cada rival."""
+        hand, self.hand, self._start = self.hand, None, None
+        if not hand or not hand["actions"]:
+            return
+        self.hands_seen += 1
+        try:
+            learned = self.brain.call("learn", hand=self._with_profiles(hand))
+        except BrainError:
+            return
+        named = [(i, p.name) for i, p in enumerate(self.players) if i and not p.name.startswith("Rival ")]
+        for i, name in named:
+            self.rivals.update(name, learned["profiles"][i], learned["styles"][i])
+        if named:
+            self.rivals.save()
+
+    # --- Empieza una mano --------------------------------------------------------------------------
+
+    def _is_new_hand(self, view: TableView) -> bool:
+        if len(view.hole) != 2:
+            # Sin cartas propias no se abre ninguna mano, pero la que había puede haber terminado.
+            if self.hand and len(view.board) < len(self.hand["board"]):
+                self.close()
+            return False
+        if self.hand is None:
+            return True
+        board = self.hand["board"]
+        if len(view.board) < len(board):
+            return True
+        if set(view.hole) == set(self.hand["players"][0]["cards"]):
+            return False
+        # Otras cartas con la misma mesa: era un error de lectura, no una mano nueva.
+        return not (board and view.board[: len(board)] == board)
+
+    def _set_hole(self, hole: list[str]) -> None:
+        for hand in (self.hand, self._start):
+            hand["players"][0]["cards"] = list(hole)
+
+    def _open(self, view: TableView) -> None:
+        seats = view.seats
+        bets = [view.hero_bet, *(s.bet for s in seats)]
+        preflop = not view.board
+        n = len(seats) + 1
+        if n < 2:
+            raise Unsure("no veo a ningún rival en la mesa")
+        if n > 9:
+            raise Unsure(f"veo {n} jugadores y como mucho pueden ser 9")
+        blinds = (
+            self.fixed_blinds
+            or read_blinds([t.text for t in view.texts])
+            or (preflop and blinds_from_bets(bets))
+            or self.blinds
+        )
+        if not blinds:
+            raise Unsure("no sé cuánto valen las ciegas: escríbelas en los ajustes")
+        self.blinds = sb, bb = blinds
+
+        previous = {p.name: p.stack for p in self.players}
+        # Lo que cada uno puso en rondas que no se han visto: a falta de datos, a partes iguales.
+        inside = 1 + sum(s.in_hand is not False for s in seats)
+        before = 0.0 if preflop or not view.pot else max(0.0, view.pot - sum(bets)) / inside
+        seen = [view.hero_stack, *(s.stack for s in seats)]
+        known = [s for s in seen if s]
+        typical = statistics.median(known) if known else 100 * bb
+        self.players = []
+        for i, stack in enumerate(seen):
+            name = "Tú" if i == 0 else self._name(seats[i - 1], i)
+            if stack is None:
+                stack = previous.get(name, typical)
+            self.players.append(
+                Player(name, None if i == 0 else seats[i - 1].box.center, max(stack + bets[i] + before, bb))
+            )
+        self.opened += 1
+        self._dealers = self._find_dealers(view, bets, sb, bb)
+        self._start = {
+            "players": [{"name": p.name, "stack": round(p.stack, 2)} for p in self.players],
+            "button": self._dealers[0],
+            "sb": sb,
+            "bb": bb,
+            "hero": 0,
+            "board": [],
+            "actions": [],
+            **self._antes(view, bets, sb, bb, preflop),
+        }
+        self.hand = {**self._start, "players": [dict(p) for p in self._start["players"]]}
+        self._set_hole(view.hole)
+
+    def _name(self, seat: Seat, i: int) -> str:
+        return self.rivals.key(seat.name) if seat.name else f"Rival {i}"
+
+    def _antes(self, view: TableView, bets: list[float], sb: float, bb: float, preflop: bool) -> dict:
+        """Si antes de jugar ya hay más bote que ciegas, son antes."""
+        if not preflop or view.pot is None or sum(bets) > sb + bb + 0.01:
+            return {}
+        extra = view.pot - (sb + bb)
+        if extra <= 0.01 or extra > 0.6 * bb * len(bets):
+            return {}
+        return {"bb_ante": bb} if same_amount(extra, bb) else {"ante": round(extra / len(bets), 2)}
+
+    def _find_dealers(self, view: TableView, bets: list[float], sb: float, bb: float) -> list[int]:
+        n = len(bets)
+        if view.hero_dealer:
+            return [0]
+        for i, s in enumerate(view.seats, 1):
+            if s.dealer:
+                return [i]
+        # Sin ficha de repartidor a la vista: primero el siguiente al de la mano anterior y, por
+        # encima de eso, las posiciones en las que cuadran las ciegas.
+        after = self._after_last_button(n)
+        order = [(after + k) % n for k in range(n)]
+        if view.board:
+            return order
+        folded = [False, *(s.in_hand is False for s in view.seats)]
+
+        def fits(b: int) -> int:
+            small, big = (b, (b + 1) % n) if n == 2 else ((b + 1) % n, (b + 2) % n)
+            points = 0
+            for seat, blind in ((small, sb), (big, bb)):
+                points += 4 if same_amount(bets[seat], blind) else 2 if bets[seat] > blind else folded[seat]
+            return points
+
+        return sorted(order, key=fits, reverse=True)
+
+    def _after_last_button(self, n: int) -> int:
+        """El asiento siguiente al que repartió la mano anterior."""
+        last = self._last_button
+        if last is None:
+            return 0
+        if last == "héroe":
+            return 1 % n
+        return (min(range(1, n), key=lambda i: _distance(self.players[i].center, last)) + 1) % n
+
+    # --- Sigue la mano -----------------------------------------------------------------------------
+
+    def _match(self, view: TableView) -> list[Seat | None]:
+        """Asiento de la lectura que corresponde a cada jugador, por cercanía: a veces falta alguno."""
+        found: list[Seat | None] = [None] * len(self.players)
+        free = list(view.seats)
+        centers = [p.center for p in self.players[1:]]
+        gaps = [_distance(a, b) for k, a in enumerate(centers) for b in centers[k + 1 :]]
+        limit = min(gaps) / 2 if gaps else float("inf")
+        for i, center in enumerate(centers, 1):
+            near = min(free, key=lambda s: _distance(s.box.center, center), default=None)
+            if near and _distance(near.box.center, center) <= limit:
+                found[i] = near
+                free.remove(near)
+        return found
+
+    def _follow(self, view: TableView) -> Situation | None:
+        if len(view.board) not in STREETS:
+            raise Unsure(f"veo {len(view.board)} cartas en la mesa y no puede ser")
+        seats = self._match(view)
+        self._notice_dealer(view, seats)
+        state = self.brain.view(self.hand)["players"]
+        folded = [p["folded"] for p in state]
+        if len(view.hole) != 2 and not view.my_turn and not folded[0]:
+            # Las cartas propias desaparecen un momento en las animaciones y al acabar la mano.
+            return None
+        in_hand: list[bool | None] = [view.my_turn or not folded[0]]
+        bets, stacks = [view.hero_bet], [view.hero_stack]
+        for i, seat in enumerate(seats[1:], 1):
+            if seat and seat.name and self.players[i].name.startswith("Rival "):
+                self._rename(i, self.rivals.key(seat.name))
+            unseen = seat is None or seat.in_hand is None
+            in_hand.append((False if folded[i] else None) if unseen else seat.in_hand)
+            bets.append(seat.bet if seat else 0.0)
+            stacks.append(seat.stack if seat else None)
+            if self.players[i].guessed and stacks[i] is not None:
+                spent = self.players[i].stack - state[i]["stack"] - state[i]["bet"]
+                self._set_stack(i, stacks[i] + spent + max(bets[i], state[i]["bet"]))
+        if not any(x is not False for x in in_hand[1:]):
+            if view.my_turn:
+                raise Unsure("es tu turno pero no veo a ningún rival con cartas")
+            return None
+
+        seen = {
+            "in_hand": in_hand,
+            "board": view.board,
+            "bets": bets,
+            "stacks": stacks,
+            "pot": self._total_pot(view, bets),
+            "to_act": 0 if view.my_turn else None,
+            "to_call": view.to_call if view.my_turn else None,
+        }
+        best: tuple[float, dict, dict, str] | None = None
+        error = ""
+        for base, extra, note in self._starting_points():
+            try:
+                found = self.brain.call("catch_up", hand=base, **seen)
+                after = self.brain.view(found["hand"])
+            except BrainError as e:
+                error = error or str(e)
+                continue
+            doubt = extra + found["doubt"] + 4 * self._pot_error(after, view, bets)
+            if best is None or doubt < best[0]:
+                best = (doubt, found["hand"], after, note)
+            if doubt < 0.4:
+                break
+        if best is None:
+            if view.my_turn:
+                raise Unsure(error)
+            return None
+        doubt, self.hand, after, note = best
+        dealer = self.hand["button"]
+        self._start["button"] = dealer
+        self._last_button = self.players[dealer].center or "héroe"
+        self._learn_pot_style(after, view, bets)
+        if not view.my_turn:
+            return None
+        notes = [note] if note else []
+        if doubt >= 1:
+            notes.append("Alguna cantidad de la mesa no se ve bien.")
+        return Situation(self._with_profiles(self.hand), after, round(doubt, 2), notes)
+
+    def _starting_points(self) -> list[tuple[dict, float, str]]:
+        """Desde dónde explicar lo que se ve: lo último que se sabía o, si no cuadra, la mano desde cero.
+
+        Al rehacerla se prueba con otros repartidores cuando no se ha visto su ficha.
+        """
+        note = "He tenido que reconstruir la mano."
+        points = [(self.hand, 0.0, "")]
+        for k, dealer in enumerate(self._dealers):
+            points.append(({**self._start, "button": dealer, "actions": []}, 0.5 + 0.2 * k, note))
+        return points
+
+    def _notice_dealer(self, view: TableView, seats: list[Seat | None]) -> None:
+        """La ficha del repartidor puede tardar en verse: cuando aparece, manda ella."""
+        seen = [0] if view.hero_dealer else [i for i, s in enumerate(seats) if s and s.dealer]
+        if len(seen) == 1 and self._dealers != seen:
+            self._dealers = seen
+            if self._start["button"] != seen[0]:
+                self._start["button"] = seen[0]
+                self.hand = {**self._start, "players": self.hand["players"]}
+
+    def _pot_error(self, after: dict, view: TableView, bets: list[float]) -> float:
+        """Diferencia relativa entre el bote que se ve y el deducido. 0 si no hay con qué comparar."""
+        if view.pot is None:
+            return 0.0
+        with_bets, without = after["pot"], after["pot"] - sum(bets)
+        expected = {True: [with_bets], False: [without], None: [with_bets, without]}[self._pot_has_bets]
+        return min(abs(view.pot - x) / max(x, view.pot, 0.01) for x in expected)
+
+    def _total_pot(self, view: TableView, bets: list[float]) -> float | None:
+        if view.pot is None or self._pot_has_bets is None:
+            return None
+        return view.pot if self._pot_has_bets else view.pot + sum(bets)
+
+    def _learn_pot_style(self, after: dict, view: TableView, bets: list[float]) -> None:
+        """Unas apps cuentan en el bote las apuestas de la ronda y otras no: se ve comparando."""
+        on_table = sum(bets)
+        if view.pot is None or on_table <= 0:
+            return
+        if same_amount(view.pot, after["pot"]):
+            self._pot_has_bets = True
+        elif same_amount(view.pot, after["pot"] - on_table):
+            self._pot_has_bets = False
+
+    def _set_stack(self, i: int, stack: float) -> None:
+        """Las fichas de este jugador se habían supuesto y ahora se ven."""
+        self.players[i].stack, self.players[i].guessed = stack, False
+        for hand in (self.hand, self._start):
+            hand["players"][i]["stack"] = round(stack, 2)
+
+    def _rename(self, i: int, name: str) -> None:
+        self.players[i].name = name
+        for hand in (self.hand, self._start):
+            hand["players"][i]["name"] = name
+
+    def _with_profiles(self, hand: dict) -> dict:
+        players = [dict(p) for p in hand["players"]]
+        for p in players[1:]:
+            if profile := self.rivals.profile(p["name"]):
+                p["profile"] = profile
+        return {**hand, "players": players}
+
+
+def _distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5

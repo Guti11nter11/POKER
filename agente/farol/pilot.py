@@ -1,0 +1,425 @@
+"""El piloto automático: mira la mesa, decide y pulsa.
+
+Vive en su propio hilo. Cada vuelta captura la mesa, la lee y, si es el turno, espera a que la
+lectura se repita, pregunta al motor, avisa de lo que va a hacer, deja un margen para frenarlo y
+pulsa. Ante la duda no pulsa: equivocarse de botón es peor que perder el turno.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from typing import Any, Protocol
+
+import numpy as np
+
+from .brain import Brain, BrainError
+from .follower import Follower, Situation, Unsure
+from .screen import Source, SourceError
+from .storage import Rivals
+from .vision.types import Box, Button, TableView
+
+#: Por debajo de esta seguridad en la lectura no se pulsa.
+MIN_CONFIDENCE = 0.8
+#: A partir de aquí lo leído es demasiado contradictorio para jugar con ello.
+MAX_DOUBT = 4.5
+#: Lo que se insiste en leer mejor antes de aceptar una lectura con dudas, en segundos.
+PATIENCE = 2.0
+#: Lo que tarda como mucho una app en reaccionar a un botón, en segundos.
+REACTION = 3.5
+#: Pulsaciones como mucho en un mismo turno: insistir más solo puede liarla.
+MAX_PRESSES = 4
+
+#: Diferencia que se da por buena al ajustar una subida: 38 en vez de 40 da igual.
+NEAR = 0.04
+
+RAISES = ("bet", "raise", "allin")
+
+
+class Reader(Protocol):
+    def interpret(self, img: np.ndarray) -> TableView: ...
+
+
+@dataclass
+class Options:
+    #: Pulsar los botones, o solo mirar y decir qué haría.
+    play: bool = False
+    blinds: tuple[float, float] | None = None
+    #: Segundos entre anunciar la jugada y pulsar, para poder frenarla.
+    margin: float = 1.5
+    #: Qué hacer si no se ve claro: `avisar` y esperar, o `pasar` (pasar gratis o retirarse).
+    when_unsure: str = "avisar"
+    #: Dejar de jugar al perder tantas ciegas o tras tantas manos.
+    stop_loss: float | None = None
+    max_hands: int | None = None
+    samples: int = 20_000
+    #: Dónde se escribe o se arrastra la cantidad, si la app lo permite. En píxeles de la captura.
+    amount_field: Box | None = None
+    slider: Box | None = None
+
+
+class Pilot:
+    def __init__(
+        self,
+        source: Source,
+        reader: Reader,
+        brain: Brain,
+        rivals: Rivals,
+        options: Options | None = None,
+        on_change: Callable[[dict], None] = lambda state: None,
+        on_hand: Callable[[dict], None] = lambda hand: None,
+    ):
+        self.source = source
+        self.reader = reader
+        self.brain = brain
+        self.options = options or Options()
+        self.follower = Follower(brain, rivals, self.options.blinds)
+        self.frame: np.ndarray | None = None
+        self.frame_id = 0
+        self._on_change, self._on_hand = on_change, on_hand
+        self._stop = threading.Event()
+        self._view = TableView()
+        self._read_error: str | None = None
+        self._last_key: tuple | None = None
+        #: Turno que ya se ha jugado; mientras no cambie la mesa no se vuelve a pulsar.
+        self._played_key: tuple | None = None
+        self._turn_since: float | None = None
+        self._presses = 0
+        self._decision: tuple[tuple, Situation, dict] | None = None
+        self._stake: tuple[int, float, float] | None = None
+        self.state: dict[str, Any] = {
+            "phase": "mirando",
+            "message": "Buscando la mesa…",
+            "playing": self.options.play,
+            "hands": 0,
+            "result": 0.0,
+            "situation": None,
+            "decision": None,
+            "notes": [],
+        }
+
+    # --- Órdenes desde fuera -----------------------------------------------------------------------
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                pause = self.tick()
+            except SourceError as e:
+                self._tell("ciego", str(e))
+                pause = 2.0
+            self._stop.wait(pause)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def set_play(self, on: bool, why: str = "") -> None:
+        self.options.play = on
+        self._played_key = None
+        self._tell("mirando", why or ("Farol juega por ti." if on else "Farol solo mira."), playing=on)
+
+    # --- Una vuelta --------------------------------------------------------------------------------
+
+    def tick(self) -> float:
+        """Mira la mesa y hace lo que toque. Devuelve los segundos hasta la siguiente mirada."""
+        if self.options.play and self.source.stop_requested():
+            self.set_play(False, "Parado: has llevado el ratón a la esquina.")
+        view = self._look()
+        if view.my_turn:
+            return self._my_turn(view)
+        self._new_turn()
+        problem = None
+        try:
+            self.follower.update(view)
+        except Unsure as e:
+            problem = str(e)
+        except BrainError as e:
+            problem = f"no entiendo la mano ({e})"
+        self._count_hand()
+        message = "Esperando tu turno." if self.follower.hand else "Esperando a que repartan."
+        if not view.cards and not view.hole and not view.board:
+            message = "No veo ninguna carta en la zona elegida."
+        self._tell("esperando", message, notes=[_sentence(problem)] if problem else [], decision=None)
+        return 0.35
+
+    def _look(self) -> TableView:
+        """Captura y lee la mesa. Si la imagen es idéntica a la anterior no se vuelve a leer."""
+        img = self.source.grab()
+        if self.frame is None or not np.array_equal(img, self.frame):
+            self._view = self.reader.interpret(img)
+            self.frame = img
+            self.frame_id += 1
+        return self._view
+
+    def _my_turn(self, view: TableView) -> float:
+        now = time.monotonic()
+        self._turn_since = self._turn_since or now
+        key = _key(view)
+        if key == self._played_key:
+            return 0.4
+        if view.confidence < MIN_CONFIDENCE or len(view.hole) != 2:
+            what = view.problems[0] if view.problems else "No veo bien tus cartas."
+            return self._unsure(view, _sentence(what))
+        # Dos lecturas iguales seguidas: así no se decide con las cartas a medio repartir.
+        if key != self._last_key:
+            self._last_key = key
+            return 0.2
+        if self._decision is None or self._decision[0] != key:
+            try:
+                situation = self.follower.update(view)
+            except (Unsure, BrainError) as e:
+                return self._unsure(view, _sentence(str(e)))
+            self._count_hand()
+            if situation.doubt >= 1 and now - self._turn_since < PATIENCE:
+                return 0.3
+            if situation.doubt >= MAX_DOUBT:
+                return self._unsure(view, "Lo que veo en la mesa no cuadra.")
+            self._tell("pensando", "Pensando…", situation=_show(situation), decision=None, notes=situation.notes)
+            decision = self.brain.decide(
+                situation.hand, self.options.samples, ranges=True, raises=self._sizes(view, situation)
+            )
+            self._decision = (key, situation, decision)
+        _, situation, decision = self._decision
+        if self._limit_reached():
+            return 0.4
+        if not self.options.play:
+            self._tell("consejo", f"Yo haría esto: {_lower(decision['label'])}.", decision=decision)
+            return 0.4
+        if not self._countdown(decision):
+            return 0.1
+        fresh = self._look()
+        if not fresh.my_turn or _key(fresh) != key:
+            # La mesa ha cambiado durante el margen: se empieza de nuevo con lo que haya ahora.
+            return 0.0
+        self._play(decision, situation, fresh, key)
+        return 0.1
+
+    def _countdown(self, decision: dict) -> bool:
+        """Anuncia la jugada y espera. Devuelve si se puede seguir adelante."""
+        margin = self.options.margin
+        deadline = time.monotonic() + margin
+        waiting = None
+        while (left := deadline - time.monotonic()) > 0:
+            if self._stop.wait(min(left, 0.1)) or not self.options.play:
+                return False
+            if self.source.stop_requested():
+                self.set_play(False, "Parado: has llevado el ratón a la esquina.")
+                return False
+            busy = self.source.user_active()
+            if busy:
+                deadline = time.monotonic() + max(margin, 0.8)
+            if busy != waiting:
+                waiting = busy
+                text = "Estás usando el ratón: espero." if busy else f"Voy a jugar: {_lower(decision['label'])}."
+                self._tell("a punto", text, decision=decision, margin=margin)
+        return True
+
+    # --- Pulsar ------------------------------------------------------------------------------------
+
+    def _play(self, decision: dict, situation: Situation, view: TableView, key: tuple) -> None:
+        action = decision["action"]
+        while self._presses < MAX_PRESSES:
+            done = self._press_raise(action, situation, view) if action[0] == "r" else self._press(action, view)
+            if done is None:
+                if self._look().my_turn:
+                    self._give_up(key, f"Quiero jugar «{decision['label']}» y no encuentro el botón. Púlsalo tú.")
+                return
+            self._presses += 1
+            self._tell("pulsando", f"{decision['label']}.")
+            result, view = self._wait_reaction(view)
+            if result == "jugado":
+                self.follower.acted(done)
+                self._new_turn()
+                return
+            if result == "cambio":
+                # Siguen siendo las mismas cartas con otros botones: la app pide concretar la subida.
+                self._last_key = self._decision = None
+                return
+        self._give_up(key, f"He pulsado «{decision['label']}» y la app no responde. Mira a ver qué pasa.")
+
+    def _give_up(self, key: tuple, why: str) -> None:
+        self._played_key = key
+        self._tell("atascado", why)
+
+    def _new_turn(self) -> None:
+        self._last_key = self._played_key = self._decision = self._turn_since = None
+        self._presses = 0
+
+    def _press(self, action: str, view: TableView) -> str | None:
+        """Pulsa pasar, igualar o retirarse. Devuelve lo que se ha jugado, o `None` si falta el botón."""
+        if action == "f" and "check" in view.buttons:
+            action = "x"
+        order = {"f": ("fold",), "x": ("check",), "c": ("call", "allin")}[action]
+        button = next((view.buttons[k] for k in order if k in view.buttons), None)
+        if button is None:
+            return None
+        self.source.click(*button.box.center)
+        return action
+
+    def _press_raise(self, action: str, situation: Situation, view: TableView) -> str | None:
+        """Sube a la cantidad elegida, ajustándola antes si la app deja escribirla o tiene barra."""
+        target = float(action[1:])
+        o = self.options
+        ways = ["escribir"] * 2 * bool(o.amount_field) + ["arrastrar"] * 6 * bool(o.slider)
+        legal = situation.view["legal"]
+        # Lo que marca la barra en cada posición probada; al abrirse suele estar en el mínimo.
+        marks = {0.0: legal["min_raise"], 1.0: legal["max_raise"]}
+        at = 0.0
+        while True:
+            choices = [(self._total(b, situation), b) for k, b in view.buttons.items() if k in RAISES]
+            if not choices:
+                return None
+            amount, button = min(choices, key=lambda c: abs(c[0] - target))
+            if abs(amount - target) <= NEAR * target or not ways:
+                self.source.click(*button.box.center)
+                return f"r{amount:g}"
+            if ways.pop(0) == "escribir":
+                self.source.type_text(*o.amount_field.center, f"{target:g}")
+            else:
+                goal = _interpolate(marks, target)
+                self.source.drag(_along(o.slider, at), _along(o.slider, goal))
+                at = goal
+            self._stop.wait(0.35)
+            view = self._look()
+            if not view.my_turn:
+                return None
+            shown = view.buttons.get("raise") or view.buttons.get("bet")
+            if shown and shown.amount is not None:
+                marks[at] = self._total(shown, situation)
+
+    def _sizes(self, view: TableView, situation: Situation) -> list[float] | None:
+        """A qué cantidades se puede subir con los botones que hay; `None` si vale cualquiera."""
+        if situation.view["legal"]["min_raise"] is None:
+            return []
+        kinds = [k for k in RAISES if k in view.buttons]
+        if (self.options.amount_field or self.options.slider) and kinds:
+            return None
+        return sorted({self._total(view.buttons[k], situation) for k in kinds})
+
+    @staticmethod
+    def _total(button: Button, situation: Situation) -> float:
+        """Apuesta total que hace un botón. Unas apps escriben el total y otras solo lo que se añade."""
+        legal = situation.view["legal"]
+        least, most = legal["min_raise"], legal["max_raise"]
+        if button.kind == "allin":
+            return most
+        amount = button.amount
+        if amount is None:
+            return least
+        level = max(p["bet"] for p in situation.view["players"])
+        if amount < least * 0.99 and amount + level >= least * 0.99:
+            amount += level
+        return min(max(amount, least), most)
+
+    def _wait_reaction(self, before: TableView) -> tuple[str, TableView]:
+        """Espera a que la app reaccione: `jugado`, `cambio` (otros botones, misma jugada) o `igual`."""
+        end = time.monotonic() + REACTION
+        while True:
+            self._stop.wait(0.25)
+            view = self._look()
+            if not view.my_turn or _key(view)[:2] != _key(before)[:2] or view.to_call != before.to_call:
+                return "jugado", view
+            if _key(view) != _key(before):
+                return "cambio", view
+            if time.monotonic() > end or self._stop.is_set():
+                return "igual", view
+
+    def _unsure(self, view: TableView, why: str) -> float:
+        """No se ve claro. Se sigue mirando y, si el usuario lo ha pedido, se pasa o se retira."""
+        long = time.monotonic() - (self._turn_since or time.monotonic()) > 3 * PATIENCE
+        if long and self.options.play and self.options.when_unsure == "pasar" and self._presses < MAX_PRESSES:
+            done = self._press("x" if "check" in view.buttons else "f", view)
+            if done:
+                self._presses += 1
+                self._tell("pulsando", f"{why} Por si acaso, {'paso' if done == 'x' else 'me retiro'}.")
+                if self._wait_reaction(view)[0] == "jugado":
+                    self.follower.acted(done)
+                    self._new_turn()
+                return 0.1
+        self._tell("duda", f"{why} Te toca a ti." if long else why, decision=None)
+        return 0.3
+
+    # --- Cuentas ------------------------------------------------------------------------------------
+
+    def _count_hand(self) -> None:
+        """Al empezar otra mano, apunta cómo acabó la anterior comparando las fichas del héroe."""
+        f = self.follower
+        if f.hand is None or f.players[0].guessed:
+            return
+        number, stack, bb = f.opened, f.players[0].stack, f.hand["bb"]
+        if self._stake and self._stake[0] != number:
+            _, before, old_bb = self._stake
+            if stack > before and self._view.hero_stack is not None and before <= old_bb:
+                before = stack  # ha vuelto a comprar fichas
+            result = round((stack - before) / old_bb, 2)
+            self.state["hands"] += 1
+            self.state["result"] = round(self.state["result"] + result, 2)
+            self._on_hand({"result": result, "played": self.options.play})
+        self._stake = (number, stack, bb)
+
+    def _limit_reached(self) -> bool:
+        o, s = self.options, self.state
+        if not o.play:
+            return False
+        if o.stop_loss and s["result"] <= -o.stop_loss:
+            self.set_play(False, f"Parado: ya van {o.stop_loss:g} ciegas perdidas, el límite que pusiste.")
+        elif o.max_hands and s["hands"] >= o.max_hands:
+            self.set_play(False, f"Parado: ya van {o.max_hands} manos, las que pediste.")
+        return not o.play
+
+    def _tell(self, phase: str, message: str, **more: Any) -> None:
+        before = dict(self.state)
+        self.state.update(phase=phase, message=message, **more)
+        if self.state != before or self.frame_id != self.state.get("frame"):
+            self.state["frame"] = self.frame_id
+            self._on_change(self.snapshot())
+
+    def snapshot(self) -> dict:
+        """Todo lo que la página necesita para dibujar lo que ve y piensa el piloto."""
+        v = self._view
+        size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
+        return {**self.state, "size": size, "confidence": round(v.confidence, 3), "seen": _boxes(v)}
+
+
+def _key(view: TableView) -> tuple:
+    """Lo que identifica un turno: si esto no cambia, la situación es la misma."""
+    buttons = tuple(sorted((k, b.amount) for k, b in view.buttons.items()))
+    return tuple(view.hole), tuple(view.board), buttons, view.to_call
+
+
+def _show(situation: Situation) -> dict:
+    hand = {
+        **situation.hand,
+        "players": [{k: v for k, v in p.items() if k != "profile"} for p in situation.hand["players"]],
+    }
+    return {"hand": hand, "view": situation.view}
+
+
+def _boxes(view: TableView) -> list[dict]:
+    out = [{"kind": "carta", "text": c.code, **asdict(c.box)} for c in view.cards]
+    out += [{"kind": "boton", "text": b.kind, **asdict(b.box)} for b in view.buttons.values()]
+    out += [{"kind": "rival", "text": s.name or "", **asdict(s.box)} for s in view.seats]
+    return out
+
+
+def _along(track: Box, f: float) -> tuple[float, float]:
+    """Punto de una barra: 0 es el mínimo (izquierda o abajo) y 1 el máximo."""
+    if track.w >= track.h:
+        return track.x + f * track.w, track.y + track.h / 2
+    return track.x + track.w / 2, track.y + (1 - f) * track.h
+
+
+def _interpolate(points: dict[float, float], target: float) -> float:
+    """Posición de la barra que debería dar `target`, según las que ya se han probado."""
+    known = sorted((amount, f) for f, amount in points.items())
+    return float(np.interp(target, [a for a, _ in known], [f for _, f in known]))
+
+
+def _lower(text: str) -> str:
+    return text if text.startswith("All-in") else text[:1].lower() + text[1:]
+
+
+def _sentence(text: str) -> str:
+    text = text[:1].upper() + text[1:]
+    return text if text.endswith((".", "…", "!", "?")) else f"{text}."

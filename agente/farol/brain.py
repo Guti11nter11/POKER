@@ -68,8 +68,15 @@ class Brain:
             raise BrainError(result["error"])
         return result["ok"]
 
-    def decide(self, hand: dict, samples: int = 20_000, ranges: bool = False) -> dict:
-        return self.call("decide", hand=hand, opts={"samples": samples, "seed": random_seed(), "ranges": ranges})
+    def view(self, hand: dict) -> dict:
+        return self.call("view", hand=hand)
+
+    def decide(
+        self, hand: dict, samples: int = 20_000, ranges: bool = False, raises: list[float] | None = None
+    ) -> dict:
+        """`raises` limita las subidas a esas cantidades; `None` deja elegir cualquiera."""
+        opts = {"samples": samples, "seed": random_seed(), "ranges": ranges, "raises": raises}
+        return self.call("decide", hand=hand, opts=opts)
 
     def deal(self, players: int) -> dict:
         return self.call("deal", players=players, seed=random_seed())

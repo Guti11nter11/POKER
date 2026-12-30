@@ -418,8 +418,8 @@ pub struct SeenIn {
     /// Mano conocida hasta ahora (al menos el reparto inicial).
     pub hand: HandIn,
     pub board: Vec<String>,
-    /// Por asiento: sigue con cartas y lo que tiene apostado en esta ronda.
-    pub in_hand: Vec<bool>,
+    /// Por asiento: si sigue con cartas (`null`: no se ve bien) y lo que tiene apostado en esta ronda.
+    pub in_hand: Vec<Option<bool>>,
     pub bets: Vec<f64>,
     /// Fichas que le quedan a cada uno, si se ven.
     #[serde(default)]
@@ -427,11 +427,15 @@ pub struct SeenIn {
     /// Bote total, contando las apuestas de esta ronda.
     #[serde(default)]
     pub pot: Option<f64>,
+    /// Quién tiene el turno y cuánto le cuesta seguir, si se sabe.
     #[serde(default)]
     pub to_act: Option<u8>,
+    #[serde(default)]
+    pub to_call: Option<f64>,
 }
 
-/// Completa la lista de acciones de `hand` para que lleve a lo que se ve.
+/// Completa la lista de acciones de `hand` para que lleve a lo que se ve. `doubt` es lo que ha habido
+/// que forzar las lecturas: 0 si todo cuadra, 1 por cada apuesta que falta, 3 por cada una mal leída.
 pub fn catch_up(x: &SeenIn) -> Result<Value, String> {
     let p = x.hand.parse()?;
     let s = p.state()?;
@@ -447,22 +451,22 @@ pub fn catch_up(x: &SeenIn) -> Result<Value, String> {
         k => return Err(format!("un tablero no puede tener {k} cartas")),
     };
     let int = |v: f64| (v * p.scale).round() as i32;
-    let bets: Vec<i32> = x.bets.iter().map(|&b| int(b)).collect();
+    let mask = |what: Option<bool>| (0..n).filter(|&i| x.in_hand[i] == what).fold(0, |m, i| m | bit(i as u8));
     let snap = Snapshot {
         street,
-        in_hand: (0..n).filter(|&i| x.in_hand[i]).fold(0, |m, i| m | bit(i as u8)),
-        before: (0..n)
-            .map(|i| x.stacks.get(i).copied().flatten().map(|now| s.total(i as u8) - int(now) - bets[i]))
-            .collect(),
-        pot_before: x.pot.map(|t| int(t) - bets.iter().sum::<i32>()),
-        bets,
+        in_hand: mask(Some(true)),
+        unsure: mask(None),
+        paid: (0..n).map(|i| x.stacks.get(i).copied().flatten().map(|now| s.total(i as u8) - int(now))).collect(),
+        bets: x.bets.iter().map(|&b| int(b)).collect(),
+        pot: x.pot.map(int),
         to_act: x.to_act,
+        price: x.to_call.map(int),
     };
-    let more = infer(&s, &snap)?;
+    let (more, doubt) = infer(&s, &snap)?;
     let mut h = x.hand.clone();
     h.board = x.board.clone();
     h.actions.extend(more.iter().map(|&a| p.act_str(a)));
-    Ok(json!({ "hand": h, "added": more.len() }))
+    Ok(json!({ "hand": h, "added": more.len(), "doubt": (doubt * 100.0).round() / 100.0 }))
 }
 
 /// Baraja y reparte: 5 cartas comunes y 2 por jugador.
