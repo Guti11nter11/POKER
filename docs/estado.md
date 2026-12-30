@@ -66,7 +66,7 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
 - La vista de captura ahora llama a `confidence` «puntuación interna de lectura» y aclara que no es un porcentaje de aciertos medido.
 - Se ha ampliado `test_shows_the_simulations_as_they_come` para comprobar que las tandas provisionales contienen una acción disponible y que la primera tanda respeta el nuevo tamaño.
 - En el commit `c020f89`, la CI de Rust ejecutó correctamente 56 pruebas del motor (36 unitarias y 20 de API), incluidas pruebas de all-in grande y apuestas enormes tras el flop. Esa prueba es de Ubuntu y no valida la captura visual ni el rendimiento en el Windows del usuario.
-- **CI de Windows aprobada** en el commit `6651adb`: GitHub Actions (Windows Server 2025, Python 3.13) terminó con `161 passed, 2 skipped` en 11,04 s. También verificó `INICIAR.bat` desde una carpeta con espacios y acentos, que el servidor responde y que una segunda apertura no lanza otra instancia. Los commits posteriores de esta rama solo cambian documentación, así que el código y las pruebas actuales están cubiertos por esa ejecución.
+- **CI de Windows aprobada** en dos revisiones de esta rama: commit `6651adb` (161 aprobadas, 2 omitidas) y, con el último cambio de interfaz, commit `879c51f` / ejecución 24 (161 aprobadas, 2 omitidas, 14,41 s). En Windows Server 2025 y Python 3.13 también se verificó `INICIAR.bat` desde una carpeta con espacios y acentos, que el servidor responde y que una segunda apertura no lanza otra instancia. Las 2 omitidas son pruebas auxiliares de Android incompatibles con el runner Windows; no son fallos.
 
 ### Cuellos de botella visuales que siguen pendientes
 
