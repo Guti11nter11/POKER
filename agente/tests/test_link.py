@@ -110,10 +110,18 @@ def test_showdown_without_the_other_cards(link):
         ({"hero": 7}, "hero"),
         ({"button": "2"}, "button"),
         ({"actions": ["sube"]}, "actions"),
+        ({"actions": ["fold"]}, "actions"),
+        ({"actions": ["foobar"]}, "actions"),
+        ({"actions": ["rNaN"]}, "actions"),
+        ({"actions": ["r-1"]}, "actions"),
+        ({"actions": ["r0"]}, "actions"),
+        ({"actions": ["r40"]}, "actions"),
         ({"actions": ["r1"]}, "no cuadra"),
         ({"bb": None}, "no cuadra"),
         ({"board": ["As", "2c", "3c"]}, "no cuadra"),
         ({"result": "mucho"}, "result"),
+        ({"result": float("nan")}, "result"),
+        ({"result": float("inf")}, "result"),
     ],
 )
 def test_explains_what_is_wrong(link, changes, message):
