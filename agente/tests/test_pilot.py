@@ -87,12 +87,14 @@ def test_advises_whole_hands(brain, tmp_path, players):
     assert pilot.state["result"] == pytest.approx((chips() - before) / app.bb, abs=0.1)
 
 
-def test_shows_the_simulations_as_they_come(brain, tmp_path):
+def test_shows_the_simulations_as_they_come(brain, tmp_path, monkeypatch):
+    # La estabilidad estadística depende del azar; aquí fijamos el umbral para probar
+    # de forma determinista las actualizaciones progresivas del piloto.
+    monkeypatch.setattr(pilot_module, "settled", lambda result: result["samples"] >= 12_000)
     brain.warm_up()
     pilot, _source, told, _ = make(brain, tmp_path, seed=31, think=60)
-    # La misma tanda puede tardar distinto según la CPU y la carga del runner.
-    # Esperamos a dos actualizaciones, pero con un límite para detectar bloqueos reales.
-    for _ in range(12):
+    # Con 4.000 manos por tanda, deben verse dos estados provisionales antes del final.
+    for _ in range(4):
         pilot.tick()
         live = [s for s in told if s["phase"] == "pensando"]
         if len(live) >= 2:
