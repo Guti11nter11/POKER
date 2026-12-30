@@ -1,0 +1,206 @@
+//! El cerebro tal como lo usan el navegador y Python: por JSON y con el plan que se entrega.
+
+use farol_core::api::call;
+use farol_core::plan::Plan;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+fn plan() -> &'static Plan {
+    static P: OnceLock<Plan> = OnceLock::new();
+    P.get_or_init(|| {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agente/farol/modelos/plan.bin");
+        Plan::load(&std::fs::read(path).expect("falta el plan entrenado")).expect("plan válido")
+    })
+}
+
+fn ask(request: Value) -> Result<Value, String> {
+    let mut answer: Value = serde_json::from_str(&call(plan(), &request.to_string())).unwrap();
+    match answer.get("error") {
+        Some(e) => Err(e.as_str().unwrap().to_string()),
+        None => Ok(answer["ok"].take()),
+    }
+}
+
+/// Mesa con ciegas 10/20. El héroe es el asiento 0 y lleva `cards`.
+fn hand(stacks: &[u32], button: usize, cards: &str, board: &str, actions: &str) -> Value {
+    let list = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+    let mut players: Vec<Value> = stacks.iter().enumerate().map(|(i, s)| json!({ "name": format!("J{i}"), "stack": s })).collect();
+    players[0]["cards"] = json!(list(cards));
+    json!({ "players": players, "button": button, "sb": 10, "bb": 20, "hero": 0, "board": list(board), "actions": list(actions) })
+}
+
+fn decide(hand: Value) -> Value {
+    ask(json!({ "op": "decide", "hand": hand })).unwrap()
+}
+
+fn choice<'a>(d: &'a Value, start: &str) -> &'a Value {
+    let all = d["choices"].as_array().unwrap();
+    all.iter().find(|c| c["action"].as_str().unwrap().starts_with(start)).unwrap_or_else(|| panic!("falta «{start}» en {all:?}"))
+}
+
+#[test]
+fn view_follows_the_hand() {
+    // Seis jugadores, botón en el 3: ciegas en 4 y 5, y habla primero el 0.
+    let v = ask(json!({ "op": "view", "hand": hand(&[2000; 6], 3, "As Kd", "", "r50 f c") })).unwrap();
+    assert_eq!((v["street"].as_str(), v["pot"].as_f64(), v["to_act"].as_u64()), (Some("preflop"), Some(130.0), Some(3)));
+    assert_eq!(v["players"][0]["bet"], 50.0);
+    assert_eq!(v["players"][1]["folded"], true);
+    assert_eq!(v["legal"]["to_call"], 50.0);
+    assert_eq!(v["legal"]["min_raise"], 80.0);
+    assert_eq!(v["hand"], "as y rey de distinto palo");
+}
+
+#[test]
+fn finished_hands_pay_everyone_right() {
+    // El corto gana el bote principal; el paralelo es de quien le sigue.
+    let mut h = hand(&[1000, 300, 1000], 0, "Kc Kd", "2c 7d 9h Js 3c", "r1000 c c");
+    h["players"][1]["cards"] = json!(["Ac", "Ad"]);
+    h["players"][2]["cards"] = json!(["Qc", "Qd"]);
+    let v = ask(json!({ "op": "view", "hand": h })).unwrap();
+    assert_eq!((v["over"].clone(), v["showdown"].clone()), (json!(true), json!(true)));
+    let won: Vec<f64> = v["players"].as_array().unwrap().iter().map(|p| p["won"].as_f64().unwrap()).collect();
+    assert_eq!(won, [1400.0, 900.0, 0.0]);
+    assert_eq!(v["players"][1]["made"], "pareja de ases");
+}
+
+#[test]
+fn obvious_decisions() {
+    // Ases ante un all-in: se paga siempre.
+    let d = decide(hand(&[2000; 6], 1, "As Ad", "", "f f r60 f f r2000"));
+    assert_eq!(d["action"], "c", "{d}");
+    assert!(d["equity"].as_f64().unwrap() > 0.7);
+    // La peor mano, el primero de seis en hablar: fuera.
+    let d = decide(hand(&[2000; 6], 3, "7s 2d", "", ""));
+    assert_eq!(d["action"], "f", "{d}");
+    // Nada en el river ante una apuesta del bote.
+    let d = decide(hand(&[2000, 2000], 0, "4s 3d", "Ah Kh Qd 9c 8c", "r50 c x x x x r100"));
+    assert_eq!(d["action"], "f", "{d}");
+}
+
+#[test]
+fn the_best_hand_gets_the_money_in() {
+    // Escalera real en el river: retirarse o solo pagar sería regalar fichas.
+    let d = decide(hand(&[2000, 2000], 0, "As Ks", "Qs Js Ts 2d 3c", "r50 c x r60 c x r200 c r400"));
+    assert!(d["action"].as_str().unwrap().starts_with('r'), "{d}");
+    assert_eq!(d["equity"], 1.0);
+    assert!(choice(&d, "r")["ev_bb"].as_f64() > choice(&d, "c")["ev_bb"].as_f64());
+    assert_eq!(d["hand"], "escalera real");
+}
+
+#[test]
+fn folding_is_the_zero_of_the_scale() {
+    let d = decide(hand(&[2000; 4], 1, "9s 8s", "7h 6d 2c", "c c c x x r60"));
+    assert_eq!(choice(&d, "f")["ev_bb"], 0.0);
+    let best = d["choices"].as_array().unwrap().iter().filter(|c| c["best"] == true).count();
+    assert_eq!(best, 1);
+    // Con un proyecto abierto a los dos lados no hay opción que pierda más de lo que se arriesga.
+    for c in d["choices"].as_array().unwrap() {
+        assert!(c["ev_bb"].as_f64().unwrap().abs() < 100.0, "{c}");
+    }
+}
+
+#[test]
+fn only_offers_the_raises_the_app_has() {
+    let h = hand(&[2000; 3], 0, "As Ks", "", "");
+    let limited = |raises: Value| ask(json!({ "op": "decide", "hand": h, "opts": { "raises": raises } })).unwrap();
+    let raises = |d: &Value| -> Vec<String> {
+        let mut v: Vec<String> = d["choices"].as_array().unwrap().iter().map(|c| c["action"].as_str().unwrap().to_string()).filter(|a| a.starts_with('r')).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(raises(&limited(json!([]))), Vec::<String>::new());
+    assert_eq!(raises(&limited(json!([60, 2000]))), ["r2000", "r60"]);
+    assert!(raises(&limited(Value::Null)).len() >= 2);
+}
+
+#[test]
+fn labels_are_written_in_spanish() {
+    let d = decide(hand(&[25000, 25000], 0, "As Ad", "", "r60 r25000"));
+    assert_eq!(choice(&d, "c")["label"], "Pagar all-in (24.940)");
+    assert_eq!(choice(&d, "f")["label"], "Retirarse");
+    let mut h = hand(&[100, 100], 0, "As Ad", "", "");
+    (h["sb"], h["bb"]) = (json!(0.25), json!(0.5));
+    let d = decide(h);
+    let label = choice(&d, "r")["label"].as_str().unwrap().to_string();
+    assert!(label.starts_with("Subir a ") && !label.contains('.'), "{label}");
+}
+
+#[test]
+fn learns_who_never_folds() {
+    // Un rival que paga hasta el final con cualquier cosa.
+    let mut profiles = json!(null);
+    for i in 0..30 {
+        let mut h = hand(&[2000, 2000], 0, "Ac Kd", "Ah 7d 2s 9c 4h", "r50 c x r60 c x r150 c x r300 c");
+        h["players"][1]["cards"] = json!(if i % 2 == 0 { ["8s", "6h"] } else { ["7s", "5h"] });
+        if !profiles.is_null() {
+            for p in 0..2 {
+                h["players"][p]["profile"] = profiles[p].clone();
+            }
+        }
+        let out = ask(json!({ "op": "learn", "hand": h })).unwrap();
+        profiles = out["profiles"].clone();
+        if i == 29 {
+            assert!(out["styles"][1].as_str().unwrap().contains("pagador"), "{out}");
+        }
+    }
+    // Farolear contra él rinde menos que contra un desconocido.
+    let bluff = |profile: Value| {
+        let mut h = hand(&[2000, 2000], 0, "6c 5c", "Ah Kd 9s 2h 3d", "r50 c x x x x x");
+        if !profile.is_null() {
+            h["players"][1]["profile"] = profile;
+        }
+        choice(&decide(h), "r")["ev_bb"].as_f64().unwrap()
+    };
+    assert!(bluff(profiles[1].clone()) < bluff(Value::Null) - 0.3);
+}
+
+#[test]
+fn practice_rivals_play_legal_moves() {
+    for style in ["roca", "pagador", "maniaco", "amigo", "serio", "farol"] {
+        let mut h = hand(&[2000; 5], 2, "Th 9h", "8h 7c 2d", "r60 c c f f");
+        let mut order = 0;
+        loop {
+            let v = match ask(json!({ "op": "view", "hand": h })) {
+                Ok(v) if v["over"] == false && order <= 12 => v,
+                Ok(_) => break,
+                // Se llegó al final: aquí nadie ha enseñado sus cartas.
+                Err(e) => break assert!(e.contains("cartas de todos"), "{style}: {e}"),
+            };
+            // Todos juegan con las cartas del asiento 0: aquí solo importa que la jugada sea legal.
+            let seat = v["to_act"].as_u64().unwrap() as usize;
+            let mut turn = h.clone();
+            turn["players"][0].as_object_mut().unwrap().remove("cards");
+            turn["players"][seat]["cards"] = json!(["Th", "9h"]);
+            turn["hero"] = json!(seat);
+            let cards = v["board_cards"].as_u64().unwrap() as usize;
+            let board: Vec<&str> = ["8h", "7c", "2d", "Kc", "3s"][..cards].to_vec();
+            (turn["board"], h["board"]) = (json!(board), json!(board));
+            let a = ask(json!({ "op": "bot", "hand": turn, "style": style, "samples": 500 })).unwrap_or_else(|e| panic!("{style}: {e}"));
+            h["actions"].as_array_mut().unwrap().push(a["action"].clone());
+            order += 1;
+        }
+    }
+}
+
+#[test]
+fn deals_different_cards() {
+    let d = ask(json!({ "op": "deal", "players": 9, "seed": 3 })).unwrap();
+    let mut all: Vec<&str> = d["holes"].as_array().unwrap().iter().flat_map(|h| h.as_array().unwrap()).chain(d["board"].as_array().unwrap()).map(|c| c.as_str().unwrap()).collect();
+    assert_eq!(all.len(), 23);
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 23);
+}
+
+#[test]
+fn explains_what_is_wrong() {
+    let bad = |h: Value| ask(json!({ "op": "decide", "hand": h })).unwrap_err();
+    assert_eq!(bad(hand(&[2000; 3], 0, "As As", "", "")), "la carta As está repetida");
+    assert_eq!(bad(hand(&[2000; 3], 0, "As Xx", "", "")), "carta no reconocida: «Xx»");
+    assert_eq!(bad(hand(&[2000; 3], 0, "As Ks", "", "c")), "no es el turno del héroe");
+    assert_eq!(bad(hand(&[2000; 3], 0, "", "", "")), "cada jugador lleva 2 cartas, no 0");
+    assert!(bad(hand(&[2000; 3], 0, "As Ks", "", "x")).starts_with("acción 1"));
+    assert_eq!(bad(hand(&[2000], 0, "As Ks", "", "")), "la mesa admite de 2 a 10 jugadores, no 1");
+    assert!(ask(json!({ "op": "volar" })).unwrap_err().contains("volar"));
+    assert!(serde_json::from_str::<Value>(&call(plan(), "{no es json")).unwrap()["error"].is_string());
+}

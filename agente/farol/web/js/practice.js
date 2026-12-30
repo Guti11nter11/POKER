@@ -34,7 +34,7 @@ export class Practice {
     this.#brain = brain;
     this.#table = table;
     this.#ui = {
-      actions: $('.acciones', root), pilot: $('.al-mando', root), next: $('.siguiente', root), toggle: $('.interruptor input', root),
+      root, actions: $('.acciones', root), pilot: $('.al-mando', root), next: $('.siguiente', root), toggle: $('.interruptor input', root),
       ask: $('.consejo', root), thinking: $('.pensar', root), settings: $('.ajustes', root),
     };
     this.#bar = new ActionBar(this.#ui.actions);
@@ -66,7 +66,7 @@ export class Practice {
   setFarol(on) {
     this.#farol = on;
     this.#ui.toggle.checked = on;
-    document.body.classList.toggle('encendido', on);
+    this.#ui.root.classList.toggle('encendido', on);
     this.#ui.ask.hidden = on;
     this.#drawPilot();
     if (on) {

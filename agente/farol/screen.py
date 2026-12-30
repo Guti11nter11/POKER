@@ -16,8 +16,6 @@ from typing import Protocol
 import numpy as np
 from PIL import Image
 
-from .vision.types import Box
-
 
 class SourceError(Exception):
     """No se puede ver o tocar la mesa. El mensaje, en español, se enseña al usuario."""
@@ -266,7 +264,3 @@ def open_source(settings: dict) -> Source:
         return Android(settings.get("serial"))
     region = settings.get("region")
     return Screen(int(settings.get("monitor", 1)), tuple(region) if region else None)
-
-
-def crop(img: np.ndarray, box: Box) -> np.ndarray:
-    return img[max(0, box.y) : box.y + box.h, max(0, box.x) : box.x + box.w]

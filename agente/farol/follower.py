@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from .brain import Brain, BrainError
 from .storage import Rivals
+from .vision.text import parse_amount
 from .vision.types import Seat, TableView
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
@@ -45,8 +46,8 @@ class Situation:
     notes: list[str] = field(default_factory=list)
 
 
-def same_amount(a: float, b: float) -> bool:
-    return abs(a - b) <= max(0.02 * max(abs(a), abs(b)), 0.011)
+def same_amount(a: float, b: float, slack: float = 0.02) -> bool:
+    return abs(a - b) <= max(slack * max(abs(a), abs(b)), 0.011)
 
 
 NUMBER = r"\d[\d.,]*\s*[kKmM]?"
@@ -61,20 +62,31 @@ def read_blinds(texts: list[str]) -> tuple[float, float] | None:
     for pattern in (LABELLED, PLAIN):
         for text in texts:
             if m := pattern.search(text):
-                from .vision.text import parse_amount
-
                 sb, bb = parse_amount(m[1]), parse_amount(m[2])
                 if sb and bb and 1.4 <= bb / sb <= 3.1:
                     return sb, bb
     return None
 
 
-def blinds_from_bets(bets: list[float]) -> tuple[float, float] | None:
-    """Las dos apuestas más pequeñas del principio de la mano, si una es más o menos el doble de la otra."""
+def blinds_from_bets(bets: list[float], known: tuple[float, float] | None = None) -> dict[tuple[float, float], float]:
+    """Cuánto pueden valer las ciegas según lo apostado antes del flop, y lo que cuesta creerlo.
+
+    `known` son las de la mano anterior, que pueden haber subido.
+    """
+    options = {known: 0.0} if known else {}
+
+    def add(sb: float, bb: float, cost: float) -> None:
+        usual = 0.0 if same_amount(bb, 2 * sb) else 0.3
+        options.setdefault((sb, bb), cost + usual)
+
     seen = sorted({b for b in bets if b > 0})
     if len(seen) >= 2 and 1.4 <= seen[1] / seen[0] <= 3.1:
-        return seen[0], seen[1]
-    return None
+        add(seen[0], seen[1], 0.2)
+    # La pequeña puede haber igualado, o no verse ya: queda la grande, o una de las dos.
+    for b in seen[:2]:
+        add(b / 2, b, 0.5)
+        add(b, b * 2, 0.6)
+    return options
 
 
 class Follower:
@@ -87,8 +99,12 @@ class Follower:
         #: La mano según el motor y su reparto inicial, para poder rehacerla.
         self.hand: dict | None = None
         self._start: dict | None = None
+        #: La última mano que se dio por terminada.
+        self.closed: dict | None = None
         #: Quién puede ser el repartidor, del más al menos probable. Solo uno si se ha visto su ficha.
         self._dealers: list[int] = [0]
+        #: Lo mismo con las ciegas y los antes, y lo que cuesta creer cada opción.
+        self._stakes: list[tuple[dict, float]] = []
         #: Sitio de quien repartió la mano anterior: `None` si no se sabe, "héroe" si fue él.
         self._last_button: tuple[float, float] | str | None = None
         #: Si el bote que enseña la app ya cuenta las apuestas de la ronda. `None` = aún no se sabe.
@@ -118,6 +134,7 @@ class Follower:
     def close(self) -> None:
         """Da la mano por terminada y aprende de lo que ha hecho cada rival."""
         hand, self.hand, self._start = self.hand, None, None
+        self.closed = hand or self.closed
         if not hand or not hand["actions"]:
             return
         self.hands_seen += 1
@@ -162,15 +179,13 @@ class Follower:
             raise Unsure("no veo a ningún rival en la mesa")
         if n > 9:
             raise Unsure(f"veo {n} jugadores y como mucho pueden ser 9")
-        blinds = (
-            self.fixed_blinds
-            or read_blinds([t.text for t in view.texts])
-            or (preflop and blinds_from_bets(bets))
-            or self.blinds
-        )
+        blinds = sorted(self._possible_blinds(view, bets, preflop).items(), key=lambda b: b[1])
         if not blinds:
             raise Unsure("no sé cuánto valen las ciegas: escríbelas en los ajustes")
-        self.blinds = sb, bb = blinds
+        self._stakes = [
+            ({"sb": sb, "bb": bb, **self._antes(view, bets, sb, bb, preflop)}, cost) for (sb, bb), cost in blinds
+        ]
+        sb, bb = self.blinds = blinds[0][0]
 
         previous = {p.name: p.stack for p in self.players}
         # Lo que cada uno puso en rondas que no se han visto: a falta de datos, a partes iguales.
@@ -192,15 +207,21 @@ class Follower:
         self._start = {
             "players": [{"name": p.name, "stack": round(p.stack, 2)} for p in self.players],
             "button": self._dealers[0],
-            "sb": sb,
-            "bb": bb,
             "hero": 0,
             "board": [],
             "actions": [],
-            **self._antes(view, bets, sb, bb, preflop),
+            **self._stakes[0][0],
         }
         self.hand = {**self._start, "players": [dict(p) for p in self._start["players"]]}
         self._set_hole(view.hole)
+
+    def _possible_blinds(self, view: TableView, bets: list[float], preflop: bool) -> dict[tuple[float, float], float]:
+        """Las ciegas que se saben seguro o, si no, las que podrían ser."""
+        if sure := self.fixed_blinds or read_blinds([t.text for t in view.texts]):
+            return {sure: 0.0}
+        if preflop:
+            return blinds_from_bets(bets, self.blinds)
+        return {self.blinds: 0.0} if self.blinds else {}
 
     def _name(self, seat: Seat, i: int) -> str:
         return self.rivals.key(seat.name) if seat.name else f"Rival {i}"
@@ -299,7 +320,9 @@ class Follower:
             "to_act": 0 if view.my_turn else None,
             "to_call": view.to_call if view.my_turn else None,
         }
-        best: tuple[float, dict, dict, str] | None = None
+        # Al empezar se comparan todas las ciegas posibles: gana la explicación más sencilla.
+        compare = len(self._stakes) > 1 and not self.hand["actions"]
+        best: tuple[float, float, dict, dict, str] | None = None
         error = ""
         for base, extra, note in self._starting_points():
             try:
@@ -309,17 +332,20 @@ class Follower:
                 error = error or str(e)
                 continue
             doubt = extra + found["doubt"] + 4 * self._pot_error(after, view, bets)
-            if best is None or doubt < best[0]:
-                best = (doubt, found["hand"], after, note)
-            if doubt < 0.4:
+            raises = sum(a[0] == "r" for a in found["hand"]["actions"])
+            cost = doubt + 0.3 * raises
+            if best is None or cost < best[0]:
+                best = (cost, doubt, found["hand"], after, note)
+            if doubt < 0.4 and not compare:
                 break
         if best is None:
             if view.my_turn:
                 raise Unsure(error)
             return None
-        doubt, self.hand, after, note = best
+        _, doubt, self.hand, after, note = best
         dealer = self.hand["button"]
-        self._start["button"] = dealer
+        self._start = {**self.hand, "actions": [], "board": []}
+        self.blinds = self.hand["sb"], self.hand["bb"]
         self._last_button = self.players[dealer].center or "héroe"
         self._learn_pot_style(after, view, bets)
         if not view.my_turn:
@@ -332,12 +358,15 @@ class Follower:
     def _starting_points(self) -> list[tuple[dict, float, str]]:
         """Desde dónde explicar lo que se ve: lo último que se sabía o, si no cuadra, la mano desde cero.
 
-        Al rehacerla se prueba con otros repartidores cuando no se ha visto su ficha.
+        Al rehacerla se prueba con otros repartidores y otras ciegas si no se han visto con seguridad.
         """
-        note = "He tenido que reconstruir la mano."
+        note = "He tenido que reconstruir la mano." if self.hand["actions"] else ""
         points = [(self.hand, 0.0, "")]
-        for k, dealer in enumerate(self._dealers):
-            points.append(({**self._start, "button": dealer, "actions": []}, 0.5 + 0.2 * k, note))
+        for stakes, cost in self._stakes:
+            blank = {k: v for k, v in self._start.items() if k not in ("ante", "bb_ante")}
+            for k, dealer in enumerate(self._dealers):
+                start = {**blank, **stakes, "button": dealer, "actions": [], "board": []}
+                points.append((start, cost + 0.2 * k + 0.5 * bool(note), note))
         return points
 
     def _notice_dealer(self, view: TableView, seats: list[Seat | None]) -> None:

@@ -325,11 +325,21 @@ fn round(x: f32, digits: i32) -> f64 {
     (x as f64 * k).round() / k
 }
 
+/// Cantidades como se escriben en español: `12.500`, `0,75`.
 fn money(x: f64) -> String {
-    if (x - x.round()).abs() < 1e-9 {
-        format!("{x:.0}")
-    } else {
-        format!("{x:.2}").replace('.', ",")
+    let cents = (x * 100.0).round() as i64;
+    let (whole, cents) = (cents / 100, cents % 100);
+    let digits = whole.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    match cents {
+        0 => out,
+        _ => out + &format!(",{cents:02}"),
     }
 }
 

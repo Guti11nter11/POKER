@@ -10,7 +10,6 @@ from farol import pilot as pilot_module
 from farol.pilot import Options, Pilot
 from farol.screen import SourceError
 from farol.storage import Rivals
-from farol.vision.types import Box
 
 
 @pytest.fixture(autouse=True)
@@ -34,10 +33,13 @@ class FakeSource:
         self.moving = self.corner = False
         self.confidence = 0.98
         self.sizing = None
+        #: Manos que han llegado a verse: las que acaban antes de que hable el héroe pasan volando.
+        self.shown = set()
         self.view = app.view()
 
     def refresh(self):
         self.version += 1
+        self.shown.add(self.app.hands)
         self.view = self.app.view()
         self.view.confidence = self.confidence
         raises = self.view.buttons.get("raise") or self.view.buttons.get("bet")
@@ -48,7 +50,7 @@ class FakeSource:
 
     # Fuente
     def grab(self):
-        return np.full((4, 4, 3), self.version % 251, np.uint8)
+        return np.full((600, 1000, 3), self.version % 251, np.uint8)
 
     def click(self, x, y):
         self.clicks.append((x, y))
@@ -105,15 +107,20 @@ def make(brain, tmp_path, players=6, seed=2, **options):
 @pytest.mark.parametrize("players", [2, 6])
 def test_plays_hands_by_itself(brain, tmp_path, players):
     pilot, source, told, hands = make(brain, tmp_path, players)
-    start = source.app.hands
+    app = source.app
+    start, chips = app.hands, lambda: app.hand["players"][0]["stack"] - app.bought
+    before = chips()
     for _ in range(400):
         pilot.tick()
         if source.app.hands >= start + 15:
             break
     assert source.app.hands >= start + 15
     assert len(source.clicks) >= 15
-    # Tras la última mano terminada, las cuentas del piloto cuadran con las fichas de verdad.
-    assert len(hands) >= 12
+    # Las cuentas del piloto cuadran con las fichas de verdad, aunque se haya arruinado por el camino.
+    pilot.tick()
+    pilot.tick()
+    assert len(hands) == len(source.shown) - 1
+    assert pilot.state["result"] == pytest.approx((chips() - before) / app.bb, abs=0.1)
     phases = {s["phase"] for s in told}
     assert "atascado" not in phases and "duda" not in phases, [
         s["message"] for s in told if s["phase"] in ("atascado", "duda")
@@ -170,7 +177,7 @@ def test_gives_up_if_the_app_does_not_answer(brain, tmp_path):
 @pytest.mark.parametrize("tool", ["amount_field", "slider"])
 def test_adjusts_the_raise(brain, tmp_path, tool):
     """Con casilla o con barra, la subida que se pulsa es la que se había decidido."""
-    pilot, source, _, _ = make(brain, tmp_path, **{tool: Box(100, 500, 200, 10)})
+    pilot, source, _, _ = make(brain, tmp_path, **{tool: (0.1, 0.8, 0.2, 0.02)})
     legal = source.app.state["legal"]
     target = round(legal["min_raise"] * 2.3)
     pilot.tick()

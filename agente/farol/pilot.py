@@ -16,9 +16,10 @@ from typing import Any, Protocol
 import numpy as np
 
 from .brain import Brain, BrainError
-from .follower import Follower, Situation, Unsure
+from .follower import Follower, Situation, Unsure, same_amount
 from .screen import Source, SourceError
 from .storage import Rivals
+from .vision.profile import Profile, Region
 from .vision.types import Box, Button, TableView
 
 #: Por debajo de esta seguridad en la lectura no se pulsa.
@@ -55,9 +56,9 @@ class Options:
     stop_loss: float | None = None
     max_hands: int | None = None
     samples: int = 20_000
-    #: Dónde se escribe o se arrastra la cantidad, si la app lo permite. En píxeles de la captura.
-    amount_field: Box | None = None
-    slider: Box | None = None
+    #: Dónde se escribe o se arrastra la cantidad, si la app lo permite. En proporción a la captura.
+    amount_field: Region | None = None
+    slider: Region | None = None
 
 
 class Pilot:
@@ -88,7 +89,10 @@ class Pilot:
         self._turn_since: float | None = None
         self._presses = 0
         self._decision: tuple[tuple, Situation, dict] | None = None
+        #: Número de la mano en curso, fichas con las que se empezó y ciega grande.
         self._stake: tuple[int, float, float] | None = None
+        #: Con cuántas fichas se sentó: lo que se suele volver a comprar.
+        self._buy_in = 0.0
         self.state: dict[str, Any] = {
             "phase": "mirando",
             "message": "Buscando la mesa…",
@@ -140,7 +144,8 @@ class Pilot:
         message = "Esperando tu turno." if self.follower.hand else "Esperando a que repartan."
         if not view.cards and not view.hole and not view.board:
             message = "No veo ninguna carta en la zona elegida."
-        self._tell("esperando", message, notes=[_sentence(problem)] if problem else [], decision=None)
+        notes = [_sentence(problem)] if problem else []
+        self._tell("esperando", message, notes=notes, situation=self._table(), decision=None)
         return 0.35
 
     def _look(self) -> TableView:
@@ -175,7 +180,7 @@ class Pilot:
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
                 return self._unsure(view, "Lo que veo en la mesa no cuadra.")
-            self._tell("pensando", "Pensando…", situation=_show(situation), decision=None, notes=situation.notes)
+            self._tell("pensando", "Pensando…", situation=self._table(), decision=None, notes=situation.notes)
             decision = self.brain.decide(
                 situation.hand, self.options.samples, ranges=True, raises=self._sizes(view, situation)
             )
@@ -260,8 +265,9 @@ class Pilot:
     def _press_raise(self, action: str, situation: Situation, view: TableView) -> str | None:
         """Sube a la cantidad elegida, ajustándola antes si la app deja escribirla o tiene barra."""
         target = float(action[1:])
-        o = self.options
-        ways = ["escribir"] * 2 * bool(o.amount_field) + ["arrastrar"] * 6 * bool(o.slider)
+        size = self.frame.shape[1], self.frame.shape[0]
+        field, slider = (r and Profile.to_box(r, size) for r in (self.options.amount_field, self.options.slider))
+        ways = ["escribir"] * 2 * bool(field) + ["arrastrar"] * 6 * bool(slider)
         legal = situation.view["legal"]
         # Lo que marca la barra en cada posición probada; al abrirse suele estar en el mínimo.
         marks = {0.0: legal["min_raise"], 1.0: legal["max_raise"]}
@@ -275,10 +281,10 @@ class Pilot:
                 self.source.click(*button.box.center)
                 return f"r{amount:g}"
             if ways.pop(0) == "escribir":
-                self.source.type_text(*o.amount_field.center, f"{target:g}")
+                self.source.type_text(*field.center, f"{target:g}")
             else:
                 goal = _interpolate(marks, target)
-                self.source.drag(_along(o.slider, at), _along(o.slider, goal))
+                self.source.drag(_along(slider, at), _along(slider, goal))
                 at = goal
             self._stop.wait(0.35)
             view = self._look()
@@ -318,7 +324,7 @@ class Pilot:
         while True:
             self._stop.wait(0.25)
             view = self._look()
-            if not view.my_turn or _key(view)[:2] != _key(before)[:2] or view.to_call != before.to_call:
+            if not view.my_turn or _spot(view) != _spot(before):
                 return "jugado", view
             if _key(view) != _key(before):
                 return "cambio", view
@@ -342,21 +348,47 @@ class Pilot:
 
     # --- Cuentas ------------------------------------------------------------------------------------
 
+    def _table(self) -> dict | None:
+        """La mano tal como se entiende ahora, para dibujarla en la página."""
+        hand = self.follower.hand
+        return {"hand": hand, "view": self.brain.view(hand)} if hand else None
+
     def _count_hand(self) -> None:
-        """Al empezar otra mano, apunta cómo acabó la anterior comparando las fichas del héroe."""
+        """Al empezar otra mano, apunta cómo acabó la anterior."""
         f = self.follower
         if f.hand is None or f.players[0].guessed:
             return
         number, stack, bb = f.opened, f.players[0].stack, f.hand["bb"]
-        if self._stake and self._stake[0] != number:
+        if self._stake is None:
+            self._buy_in = stack
+        elif self._stake[0] != number:
             _, before, old_bb = self._stake
-            if stack > before and self._view.hero_stack is not None and before <= old_bb:
-                before = stack  # ha vuelto a comprar fichas
-            result = round((stack - before) / old_bb, 2)
+            result = round(self._earned(before, stack) / old_bb, 2)
             self.state["hands"] += 1
             self.state["result"] = round(self.state["result"] + result, 2)
             self._on_hand({"result": result, "played": self.options.play})
         self._stake = (number, stack, bb)
+
+    def _earned(self, before: float, now: float) -> float:
+        """Fichas ganadas en la última mano: la diferencia, salvo si el héroe lo perdió todo y ha
+        vuelto a comprar. Si eso se contara como «ni gana ni pierde», no saltaría el límite de pérdidas."""
+        change = now - before
+        hand = self.follower.closed
+        if hand is None:
+            return change
+        me, *others = self.brain.view({**hand, "board": []})["players"]
+        rivals = [(h["stack"], p["paid"]) for h, p in zip(hand["players"][1:], others) if not p["folded"]]
+        if me["folded"] or me["stack"] > 0 or max((stack for stack, _ in rivals), default=0) < before:
+            return change
+        # Fue con todo contra alguien con más fichas. Si ahora tiene lo mismo que al sentarse, o menos
+        # que antes, lo normal es que haya vuelto a comprar… salvo que la mano explique esa cantidad.
+        if now >= before and not same_amount(now, self._buy_in, 0.01):
+            return change
+        table = sum(p["paid"] for p in others)
+        nobody_called = same_amount(now, before + table, 0.003)
+        split = any(paid < table and same_amount(now, before + (table - paid) / 2, 0) for _, paid in rivals)
+        beaten_by_less = any(stack < before and abs(before - stack - now) <= 0.01 * before for stack, _ in rivals)
+        return change if nobody_called or split or beaten_by_less else -before
 
     def _limit_reached(self) -> bool:
         o, s = self.options, self.state
@@ -388,12 +420,9 @@ def _key(view: TableView) -> tuple:
     return tuple(view.hole), tuple(view.board), buttons, view.to_call
 
 
-def _show(situation: Situation) -> dict:
-    hand = {
-        **situation.hand,
-        "players": [{k: v for k, v in p.items() if k != "profile"} for p in situation.hand["players"]],
-    }
-    return {"hand": hand, "view": situation.view}
+def _spot(view: TableView) -> tuple:
+    """Lo que cambia en cuanto una jugada propia se acepta, aunque vuelva a tocar enseguida."""
+    return view.hole, view.board, view.to_call, view.hero_bet, view.hero_stack
 
 
 def _boxes(view: TableView) -> list[dict]:
@@ -411,9 +440,17 @@ def _along(track: Box, f: float) -> tuple[float, float]:
 
 
 def _interpolate(points: dict[float, float], target: float) -> float:
-    """Posición de la barra que debería dar `target`, según las que ya se han probado."""
-    known = sorted((amount, f) for f, amount in points.items())
-    return float(np.interp(target, [a for a, _ in known], [f for _, f in known]))
+    """Posición de la barra que debería dar `target`, según las que ya se han probado.
+
+    Pocas barras son proporcionales: se sigue la recta entre las dos lecturas más cercanas, sin
+    salirse de entre la que se queda corta y la que se pasa.
+    """
+    (f0, a0), (f1, a1) = sorted(points.items(), key=lambda p: abs(p[1] - target))[:2]
+    goal = f0 + (target - a0) * (f1 - f0) / (a1 - a0) if a1 != a0 else f0
+    low = max((f for f, a in points.items() if a <= target), default=0.0)
+    high = min((f for f, a in points.items() if a >= target), default=1.0)
+    goal = min(max(goal, low), high)
+    return (low + high) / 2 if goal in points else goal
 
 
 def _lower(text: str) -> str:

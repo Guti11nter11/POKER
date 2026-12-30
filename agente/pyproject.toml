@@ -9,11 +9,13 @@ description = "Agente de Texas Hold'em: mira la mesa, decide y juega"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
+    "adbutils>=2.8",
     "aiohttp>=3.9",
     "mss>=9",
     "numpy>=1.26",
     "onnxruntime>=1.17",
     "pillow>=10",
+    "pynput>=1.7.7",
     "wasmtime>=20",
 ]
 

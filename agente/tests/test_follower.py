@@ -144,5 +144,28 @@ def test_blinds():
     assert read_blinds(["Blinds 1.000/2.000 Ante 200"]) == (1000, 2000)
     assert read_blinds(["0,05 / 0,10 €"]) == (0.05, 0.1)
     assert read_blinds(["12/30/2026", "Ana 1/2 manos ganadas esta semana"]) is None
-    assert blinds_from_bets([0, 25, 50, 150]) == (25, 50)
-    assert blinds_from_bets([0, 50, 0]) is None
+    options = blinds_from_bets([0, 25, 50, 150])
+    assert min(options, key=options.get) == (25, 50)
+    options = blinds_from_bets([0, 25, 50, 150], known=(10, 20))
+    assert min(options, key=options.get) == (10, 20) and (25, 50) in options, "manda lo que ya se sabía"
+    # Si solo se ve una apuesta, puede ser la grande o la pequeña.
+    assert set(blinds_from_bets([0, 50, 0])) == {(25, 50), (50, 100)}
+    assert blinds_from_bets([0, 0, 0]) == {}
+
+
+@pytest.mark.parametrize("players", [2, 3, 6])
+def test_finds_out_the_blinds_by_itself(brain, follower, players):
+    """Sin rótulo de ciegas y subiendo cada pocas manos, como en un torneo."""
+    app = FakeApp(brain, players, seed=players + 40)
+    rng = random.Random(3)
+    for k in range(20):
+        if k % 6 == 5:
+            app.sb, app.bb = app.sb * 2, app.bb * 2
+        app.new_hand()
+        while app.step():
+            situation = follower.update(app.view())
+            check(situation, app)
+            action = hero_policy(rng, app.state)
+            app.apply(action)
+            follower.acted(action)
+    assert follower.blinds == (app.sb, app.bb)

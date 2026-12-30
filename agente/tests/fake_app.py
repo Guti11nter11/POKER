@@ -23,7 +23,9 @@ class FakeApp:
         self.n = players
         self.sb, self.bb = sb, bb
         self.first_stack = stack
-        self.stacks = [stack * self.rng.choice([0.5, 1, 1, 2]) for _ in range(players)]
+        self.stacks = [stack, *(stack * self.rng.choice([0.5, 1, 1, 2]) for _ in range(players - 1))]
+        #: Lo que el héroe ha pagado por sentarse, contando las veces que se ha arruinado.
+        self.bought = stack
         self.names = ["Tú", *["Ana", "Luis", "Marta", "Paco", "Nuria", "Iker", "Lola", "Javi"][: players - 1]]
         self.button = 0
         self.pot_has_bets = True
@@ -35,7 +37,10 @@ class FakeApp:
         if self.state and self.state["over"]:
             for i, p in enumerate(self.state["players"]):
                 self.stacks[i] = p["stack"] + p.get("won", 0)
-        self.stacks = [s if s >= self.bb else self.first_stack for s in self.stacks]
+        for i, s in enumerate(self.stacks):
+            if s < self.bb:
+                self.stacks[i] = self.first_stack
+                self.bought += (self.first_stack - s) * (i == 0)
         self.button = (self.button + 1) % self.n
         self.hands += 1
         dealt = self.brain.call("deal", players=self.n, seed=self.rng.getrandbits(50))
