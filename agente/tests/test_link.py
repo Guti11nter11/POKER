@@ -115,7 +115,6 @@ def test_showdown_without_the_other_cards(link):
         ({"actions": ["rNaN"]}, "actions"),
         ({"actions": ["r-1"]}, "actions"),
         ({"actions": ["r0"]}, "actions"),
-        ({"actions": ["r40"]}, "actions"),
         ({"actions": ["r1"]}, "no cuadra"),
         ({"bb": None}, "no cuadra"),
         ({"board": ["As", "2c", "3c"]}, "no cuadra"),
@@ -128,6 +127,11 @@ def test_explains_what_is_wrong(link, changes, message):
     with pytest.raises(LinkError, match=message):
         link.receive(hand(**changes))
     assert link.tick() is False
+
+
+def test_accepts_a_well_formed_raise(link):
+    link.receive(hand(actions=["r40"]))
+    assert link.state["situation"]["hand"]["actions"] == ["r40"]
 
 
 def test_page_address():
