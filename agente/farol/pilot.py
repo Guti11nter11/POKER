@@ -29,6 +29,8 @@ MAX_DOUBT = 4.5
 PATIENCE = 2.0
 #: Lo que se piensa cada jugada, en segundos.
 THINK = 2.0
+#: Simulaciones que se añaden por tanda visual; las siguientes continúan el mismo acumulado.
+SAMPLES_PER_TICK = 1_000
 #: Tiempo de cálculo cooperativo antes de volver a capturar la mesa visual.
 #: No es un plazo duro: una llamada individual del motor no se puede interrumpir.
 SLICE = 0.025
@@ -157,7 +159,7 @@ class Pilot:
         end = time.monotonic() + SLICE
         while True:
             style = self.options.style
-            result = self.brain.think(hand, samples=4_000, more=True, ranges=True, raises=raises, style=style)
+            result = self.brain.think(hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style)
             if settled(result) or time.monotonic() > end:
                 return result
 
