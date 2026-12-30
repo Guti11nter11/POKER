@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "farol"
 version = "0.1.0"
-description = "Agente de Texas Hold'em: mira la mesa, decide y juega"
+description = "Asistente de Texas Hold'em: analiza la mesa y recomienda acciones; no juega por ti"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
