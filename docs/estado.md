@@ -79,12 +79,11 @@ mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atre
 
 ### POKER 3
 
-**Primero: mesa privada para jugar con sus amigos** (lo ha pedido el 30-12; sustituye a leer la pantalla).
-Una partida en nuestra propia página, con fichas de juego y sin dinero: el usuario crea la mesa, sus amigos
-entran con un enlace y él juega en Manual (Farol le recomienda en vivo) o en Automático (juega Farol), según la
-barra «Mi manera de jugar». Las cartas se reparten en el servidor y cada uno recibe solo las suyas. Todos ven en
-la mesa quién juega con ayuda de Farol. Los huecos libres los pueden ocupar bots. Se reutilizan `table.js`,
-`actions.js`, `analysis.js`, `style.js` y el motor. Falta decidir cómo entran los amigos desde fuera de casa.
+**Mesa privada: descartada.** El usuario ha confirmado que no la quiere (no se escribió nada): ya juega en la
+página que hizo su amigo programador. Pide consejo en directo en su segunda pantalla leyendo esa página; sigue
+en pie la «Decisión sobre la parte en directo». Opciones ofrecidas, a falta de que elija:
+- Repaso al terminar de jugar: qué hizo bien, qué mal y cuál era la mejor jugada, mano a mano.
+- Que el amigo conecte su página con Farol y que todos en la mesa vean quién juega con ayuda.
 
 5. Juegos contra la máquina: jugar entero un duelo y un torneo en el navegador; marcador con los resultados
    (`practice.finished` ya llega a `scores.js` como `games`, pero aún no se enseña).
