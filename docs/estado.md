@@ -38,6 +38,17 @@
 - `__main__.py` abre `#piloto`; ahora la sección es `#directo`.
 - Nada se ha probado en un Windows, un Mac o un Android de verdad.
 
+## Decisión sobre la parte en directo
+
+La captura que mandó el usuario es, o es idéntica a, la mesa SNAP de 888poker (dinero real, desconocidos).
+Él dice que es una página privada de un amigo, contra bots. Como un lector para ese diseño funcionaría igual
+en la sala real, **no se adapta la visión, los clics ni el consejo en directo a esa pantalla**, y la elección
+de ventana (paso 4) se dejó sin subir. Alternativa ofrecida: que el amigo conecte su página con Farol. El
+diseño sí se ha llevado a nuestra propia mesa contra la máquina.
+
+Hechos de POKER 2: 1 (todo dentro), 2 (página en el navegador) y 3 (barra de manera de jugar; altibajos por
+mano: 25,7 muy seguro, 28,4 seguro, 29,0 estándar, 29,2 atrevido, 31,7 muy atrevido).
+
 ## Pendiente, en orden
 
 ### POKER 2
