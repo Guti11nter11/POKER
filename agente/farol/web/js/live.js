@@ -254,19 +254,23 @@ export class Live {
     const { analysis } = p;
     this.#root.classList.add('encendido');
     const hasAdvice = Boolean(analysis?.action && DECIDED.includes(p.phase));
-    const provisional = hasAdvice && p.busy;
+    const stable = Boolean(analysis?.settled);
+    const provisional = hasAdvice && (p.busy || !stable);
     const order = hasAdvice ? analysis.label : '';
     ui.adviceStatus.hidden = !hasAdvice;
-    ui.adviceStatus.textContent = provisional
-      ? 'ESTIMACIÓN PROVISIONAL · SE ESTÁ AFINANDO'
-      : 'RECOMENDACIÓN ACTUALIZADA';
+    ui.adviceStatus.textContent = !hasAdvice ? ''
+      : p.busy ? 'ESTIMACIÓN PROVISIONAL · SE ESTÁ AFINANDO'
+        : stable ? 'RECOMENDACIÓN ESTABLE'
+          : 'MEJOR ESTIMACIÓN · QUEDA INCERTIDUMBRE';
     ui.adviceStatus.classList.toggle('provisional', provisional);
     ui.order.textContent = order;
     ui.order.classList.toggle('provisional', provisional);
     ui.guide.textContent = hasAdvice
-      ? provisional
+      ? p.busy
         ? 'Primera estimación disponible. Farol seguirá afinándola con más simulaciones.'
-        : 'Análisis completado. Revisa las razones y las opciones comparadas.'
+        : stable
+          ? 'Análisis estable. Revisa las razones y las opciones comparadas.'
+          : 'Se alcanzó el límite de cálculo, pero la diferencia entre opciones aún tiene incertidumbre.'
       : p.message;
     ui.guide.classList.toggle('aviso', ALARM.includes(p.phase));
     ui.notes.replaceChildren(...(p.notes || []).map((n) => el('li', {}, n)));
@@ -274,13 +278,19 @@ export class Live {
     const verdict = p.review && judge(p.review.analysis, p.review.action);
     ui.review.hidden = !verdict;
     ui.review.textContent = verdict ? `Tu última jugada: ${verdict.text}` : '';
-    this.#table.render(p.situation ? scene(p) : plainScene);
+    this.#table.render(p.situation ? scene({
+      ...p, busy: p.busy || (hasAdvice && !stable),
+    }) : plainScene);
     this.#drawAnalysis(p);
     this.#floating?.update({ ...p, message: ui.guide.textContent }, order, verdict);
     if (p.size) this.#drawPicture();
     this.#warn(ALARM.includes(p.phase));
-    if (order && !p.busy && order !== this.#said && store.get('directo.voz', false)) speak(order);
-    if (!p.busy) this.#said = order;
+    if (hasAdvice && stable) {
+      if (order !== this.#said && store.get('directo.voz', false)) speak(order);
+      this.#said = order;
+    } else if (!hasAdvice) {
+      this.#said = null;
+    }
   }
 
   #drawAnalysis({ analysis, busy, phase }) {
@@ -329,10 +339,14 @@ export class Live {
         page.body.classList.add('encendido');
         const hasAdvice = Boolean(text && p.phase === 'consejo');
         adviceStatus.hidden = !hasAdvice;
-        adviceStatus.textContent = p.busy ? 'PROVISIONAL · AFINANDO' : 'RECOMENDACIÓN ACTUALIZADA';
-        adviceStatus.classList.toggle('provisional', Boolean(p.busy && hasAdvice));
+        const stable = Boolean(p.analysis?.settled);
+        const provisional = hasAdvice && (p.busy || !stable);
+        adviceStatus.textContent = !hasAdvice ? ''
+          : p.busy ? 'PROVISIONAL · AFINANDO'
+            : stable ? 'RECOMENDACIÓN ESTABLE' : 'ESTIMACIÓN · QUEDA INCERTIDUMBRE';
+        adviceStatus.classList.toggle('provisional', provisional);
         order.textContent = text || (p.analysis && !p.analysis.action ? 'Espera' : '');
-        order.classList.toggle('provisional', Boolean(p.busy && hasAdvice));
+        order.classList.toggle('provisional', provisional);
         guide.textContent = p.message;
         guide.classList.toggle('aviso', ALARM.includes(p.phase));
         review.hidden = !verdict;
