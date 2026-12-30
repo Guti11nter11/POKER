@@ -217,14 +217,21 @@ class Link:
                 return True  # Ha llegado algo nuevo mientras se pensaba: esto ya no vale.
             if mine:
                 self._mine = hand, result
-        done = settled(result) or time.monotonic() - since > (self.options.think or THINK)
+        stable = settled(result)
+        timed_out = time.monotonic() - since > (self.options.think or THINK)
+        done = stable or timed_out
         if not mine:
             phase, message = "esperando", "Esperando tu turno."
         else:
-            # La acción está disponible desde la primera tanda; la interfaz la marca como provisional
-            # hasta que termine el refinamiento. No ocultar la primera estimación.
+            # El límite de tiempo detiene el cálculo, pero no convierte por sí solo una estimación
+            # incierta en una recomendación estable.
             phase = "consejo"
-            message = "Análisis completado." if done else "Recomendación provisional: se está afinando."
+            if stable:
+                message = "Análisis estable."
+            elif timed_out:
+                message = "Límite de tiempo alcanzado: la estimación conserva incertidumbre."
+            else:
+                message = "Recomendación provisional: se está afinando."
         self._tell(phase=phase, message=message, situation=situation, analysis=result, busy=not done)
         return not done
 
