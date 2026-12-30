@@ -58,7 +58,7 @@ Validación pendiente:
 
 ## Auditoría y corrección del modo visual (30-12-2026)
 
-Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones propuestas sobre una rama separada:
+Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones aplicadas en `farol/visual-provisional`:
 
 - **Recomendación provisional oculta:** el piloto visual publica la primera acción con `phase="pensando"`, pero la interfaz principal y la ventana flotante solo mostraban `phase="consejo"`. Se han cambiado ambas para mostrar la acción durante el afinado, marcada como provisional. La voz sigue reservada para una recomendación estable.
 - **Ritmo del lector visual:** `pilot.py` usa tandas de 1.000 simulaciones acumulables y un tramo cooperativo de 25 ms antes de volver a capturar la mesa. La primera estimación llega con menos muestras y se marca provisional; las siguientes continúan el mismo `Tally`. No es un plazo duro: una llamada individual a WebAssembly no se puede interrumpir. El criterio de estabilidad y el límite de pensamiento se mantienen.
@@ -99,8 +99,9 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
   `analysis.js`, `live.js`, `practice.js`, `advisor.js`, `mode.js`, `app.js`, `index.html`, `farol.css`.
 - `test_pilot.py` contiene pruebas de manos completas y de recomendaciones progresivas; todavía falta ejecutar
   la suite Python/Windows sobre la rama de corrección y resolver cualquier fallo que aparezca.
-- La visión la escribió un ayudante que se cortó. Falta leerla con calma, pasar `test_vision_*.py` con los
-  modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
+- La arquitectura de visión ya se ha revisado (`table.py`, `cards.py`, `text.py`, `profile.py`, `screen.py`).
+  Falta ejecutar `test_vision_*.py` sobre la rama de corrección y validar el lector con capturas reales; mantener
+  `MIN_CONFIDENCE = 0.8` hasta disponer de datos para calibrarlo.
 - `Follower.acted()` ya crea una copia de la mano antes de añadir la acción; el aviso antiguo sobre mutar el objeto enviado está resuelto.
 - No se ha probado en el Windows real del usuario ni con la aplicación privada de su amigo. La rama ya incluye `.github/workflows/windows.yml`, que hace una comprobación automatizada en Windows, pero eso no sustituye la prueba con su mesa real.
 
