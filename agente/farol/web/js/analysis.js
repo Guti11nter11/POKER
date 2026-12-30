@@ -56,7 +56,9 @@ function heading() {
       const extra = comment || (busy ? '' : leaning(result) || clarity(result.choices));
       note.textContent = extra;
       note.hidden = !extra;
-      count.textContent = busy ? `Simulando: ${plural(result.samples, 'mano', 'manos')}` : `${plural(result.samples, 'mano simulada', 'manos simuladas')}`;
+      count.textContent = busy
+        ? `Estimación provisional · ${plural(result.samples, 'mano', 'manos')}; afinando`
+        : `${plural(result.samples, 'mano simulada', 'manos simuladas')}`;
       count.classList.toggle('en-marcha', busy);
     },
   };
