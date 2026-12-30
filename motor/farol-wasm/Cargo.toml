@@ -1,0 +1,13 @@
+[package]
+name = "farol-wasm"
+description = "Cerebro de Farol compilado a WebAssembly, para el navegador y para Python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+name = "farol"
+
+[dependencies]
+farol-core = { path = "../farol-core" }

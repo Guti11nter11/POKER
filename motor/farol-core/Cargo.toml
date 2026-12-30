@@ -1,0 +1,11 @@
+[package]
+name = "farol-core"
+description = "Cerebro de Farol: reglas, evaluador, estrategia entrenada y búsqueda en tiempo real para Texas Hold'em sin límite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+miniz_oxide = "0.8"

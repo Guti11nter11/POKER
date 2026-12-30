@@ -1,0 +1,516 @@
+//! Interfaz en JSON del cerebro. Es la única puerta que usan el navegador y Python.
+//!
+//! No guarda estado: una mano es su reparto inicial más la lista de acciones, y todo se deduce
+//! de ahí. Las cantidades van en las unidades de la mesa (fichas, euros…), con decimales si hace falta.
+
+use crate::agent::{board_len, is_all_in, learn, range_grid, range_width, Hand, Settings, Tracker};
+use crate::cards::{card_str, parse_card, Card};
+use crate::eval::Eval;
+use crate::game::{bit, Act, State, MAXP, PREFLOP};
+use crate::human::Human;
+use crate::infer::{infer, Snapshot};
+use crate::model::Profile;
+use crate::names::{describe, hand_name};
+use crate::plan::Plan;
+use crate::rng::Rng;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlayerIn {
+    #[serde(default)]
+    pub name: String,
+    /// Fichas al empezar la mano.
+    pub stack: f64,
+    /// Sus dos cartas, si se conocen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
+}
+
+/// Una mano: reparto inicial y acciones. Solo cuentan los jugadores que recibieron cartas, en orden de asiento.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HandIn {
+    pub players: Vec<PlayerIn>,
+    pub button: usize,
+    pub sb: f64,
+    pub bb: f64,
+    #[serde(default)]
+    pub ante: f64,
+    #[serde(default)]
+    pub bb_ante: f64,
+    #[serde(default)]
+    pub hero: usize,
+    #[serde(default)]
+    pub board: Vec<String>,
+    /// `f` retirarse, `x` pasar, `c` pagar, `r120` apostar o subir hasta 120 en la ronda.
+    #[serde(default)]
+    pub actions: Vec<String>,
+    /// Quién se llevó el bote, para cuando se llega al final pero no se ven todas las cartas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub winners: Vec<usize>,
+}
+
+/// Una mano ya convertida a enteros, con la escala que se usó.
+struct Parsed {
+    hand: Hand,
+    scale: f64,
+    /// Ficha más pequeña: una unidad entera si nadie juega con decimales.
+    step: i32,
+    shown: Vec<Option<[Card; 2]>>,
+    profiles: Vec<Profile>,
+}
+
+fn two(cards: &[String]) -> Result<[Card; 2], String> {
+    let c = parse_cards(cards)?;
+    <[Card; 2]>::try_from(c).map_err(|c| format!("cada jugador lleva 2 cartas, no {}", c.len()))
+}
+
+fn parse_cards(cards: &[String]) -> Result<Vec<Card>, String> {
+    cards.iter().map(|c| parse_card(c).ok_or_else(|| format!("carta no reconocida: «{c}»"))).collect()
+}
+
+impl HandIn {
+    fn parse(&self) -> Result<Parsed, String> {
+        let n = self.players.len();
+        if !(2..=MAXP).contains(&n) {
+            return Err(format!("la mesa admite de 2 a {MAXP} jugadores, no {n}"));
+        }
+        if self.button >= n || self.hero >= n {
+            return Err("el botón o el héroe no están en la mesa".into());
+        }
+        let amounts = self.players.iter().map(|p| p.stack).chain([self.sb, self.bb, self.ante, self.bb_ante]);
+        let (mut top, mut cents) = (0.0f64, false);
+        for x in amounts {
+            if !x.is_finite() || x < 0.0 {
+                return Err(format!("cantidad no válida: {x}"));
+            }
+            top = top.max(x);
+            cents |= (x - x.round()).abs() > 1e-9;
+        }
+        if self.bb <= 0.0 || self.sb > self.bb {
+            return Err("las ciegas no son válidas".into());
+        }
+        // Enteros por dentro: centésimas si hay decimales o las ciegas son muy pequeñas.
+        let mut scale = if cents || self.bb < 20.0 { 100.0 } else { 1.0 };
+        while top * scale > 5e7 {
+            scale /= 10.0;
+        }
+        let int = |x: f64| (x * scale).round() as i32;
+        let step = if cents { 1 } else { (scale as i32).max(1) };
+        let stacks: Vec<i32> = self.players.iter().map(|p| int(p.stack)).collect();
+        if let Some(p) = stacks.iter().position(|&s| s <= 0) {
+            return Err(format!("el jugador {} no tiene fichas", p + 1));
+        }
+        let shown: Vec<Option<[Card; 2]>> =
+            self.players.iter().map(|p| p.cards.as_deref().map(two).transpose()).collect::<Result<_, _>>()?;
+        let board = parse_cards(&self.board)?;
+        let mut seen = 0u64;
+        for &c in shown.iter().flatten().flatten().chain(&board) {
+            if seen >> c & 1 == 1 {
+                return Err(format!("la carta {} está repetida", card_str(c)));
+            }
+            seen |= 1 << c;
+        }
+        let actions = self
+            .actions
+            .iter()
+            .map(|a| match a.as_bytes().first() {
+                Some(b'f') => Ok(Act::Fold),
+                Some(b'x') => Ok(Act::Check),
+                Some(b'c') => Ok(Act::Call),
+                Some(b'r') => a[1..].parse::<f64>().map(|x| Act::RaiseTo(int(x))).map_err(|_| format!("subida no válida: «{a}»")),
+                _ => Err(format!("acción desconocida: «{a}»")),
+            })
+            .collect::<Result<_, _>>()?;
+        let hand = Hand {
+            stacks,
+            button: self.button as u8,
+            sb: int(self.sb),
+            bb: int(self.bb).max(1),
+            ante: int(self.ante),
+            bb_ante: int(self.bb_ante),
+            hero: self.hero as u8,
+            hole: shown[self.hero],
+            board,
+            actions,
+        };
+        let profiles = self.players.iter().map(|p| p.profile.clone().unwrap_or_default()).collect();
+        Ok(Parsed { hand, scale, step, shown, profiles })
+    }
+}
+
+impl Parsed {
+    fn out(&self, x: i32) -> f64 {
+        x as f64 / self.scale
+    }
+
+    fn act_str(&self, a: Act) -> String {
+        match a {
+            Act::Fold => "f".into(),
+            Act::Check => "x".into(),
+            Act::Call => "c".into(),
+            Act::RaiseTo(x) => format!("r{}", self.out(x)),
+        }
+    }
+
+    fn state(&self) -> Result<State, String> {
+        let mut s = self.hand.initial_state();
+        for (i, &a) in self.hand.actions.iter().enumerate() {
+            s.try_apply(a).map_err(|e| format!("acción {}: {e}", i + 1))?;
+        }
+        Ok(s)
+    }
+}
+
+const STREETS: [&str; 4] = ["preflop", "flop", "turn", "river"];
+
+/// Situación de la mesa tras las acciones: fichas, bote, turno, opciones y, si acabó, quién cobra.
+pub fn view(h: &HandIn) -> Result<Value, String> {
+    let p = h.parse()?;
+    let s = p.state()?;
+    let n = s.n as usize;
+    let need = if s.showdown() { 5 } else { board_len(s.street) };
+    let mut out = json!({
+        "street": STREETS[s.street as usize],
+        "board_cards": need,
+        "pot": p.out(s.pot()),
+        "over": s.over,
+        "showdown": s.showdown(),
+        "players": (0..n).map(|i| json!({
+            "name": h.players[i].name,
+            "stack": p.out(s.stack[i]),
+            "bet": p.out(s.bet[i]),
+            "paid": p.out(s.paid[i]),
+            "folded": !s.is_in(i as u8),
+            "all_in": s.is_in(i as u8) && s.stack[i] == 0,
+        })).collect::<Vec<_>>(),
+        "sb_seat": s.sb_seat(),
+        "bb_seat": s.bb_seat(),
+    });
+    if let (Some(hole), true) = (p.hand.hole, p.hand.board.len() >= board_len(s.street)) {
+        out["hand"] = json!(describe(hole, &p.hand.board[..board_len(s.street)]));
+    }
+    if !s.over {
+        let l = s.legal();
+        out["to_act"] = json!(s.to_act);
+        out["legal"] = json!({
+            "to_call": p.out(l.to_call),
+            "min_raise": l.raise.map(|r| p.out(r.0)),
+            "max_raise": l.raise.map(|r| p.out(r.1)),
+        });
+    } else {
+        let mut rank = [0u16; MAXP];
+        if s.showdown() && !h.winners.is_empty() {
+            for &w in &h.winners {
+                if w >= n || !s.is_in(w as u8) {
+                    return Err("el ganador indicado no estaba en la mano".into());
+                }
+                rank[w] = 1;
+            }
+        } else if s.showdown() {
+            if p.hand.board.len() != 5 {
+                // Falta repartir hasta el river: quien llama lo hace y vuelve a preguntar.
+                return Ok(out);
+            }
+            for i in (0..n).filter(|&i| s.is_in(i as u8)) {
+                let c = p.shown[i].ok_or("para repartir el bote hacen falta las cartas de todos")?;
+                let mut all = p.hand.board.clone();
+                all.extend(c);
+                rank[i] = Eval::get().eval(&all);
+                out["players"][i]["made"] = json!(hand_name(&all));
+            }
+        }
+        let won = s.payouts(&rank);
+        for i in 0..n {
+            out["players"][i]["won"] = json!(p.out(won[i]));
+        }
+        out["settled"] = json!(true);
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+pub struct DecideOpts {
+    pub samples: u32,
+    pub boards: usize,
+    pub seed: u64,
+    /// Incluye los rangos de los rivales (169 valores por jugador).
+    pub ranges: bool,
+    /// Si se indica, solo se puede subir hasta estas cantidades (los botones que ofrece la app).
+    pub raises: Option<Vec<f64>>,
+}
+
+impl Default for DecideOpts {
+    fn default() -> Self {
+        let s = Settings::default();
+        DecideOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None }
+    }
+}
+
+/// Decide por el héroe y explica por qué.
+pub fn decide(plan: &Plan, h: &HandIn, opts: &DecideOpts) -> Result<Value, String> {
+    let p = h.parse()?;
+    let mut t = Tracker::new(plan, &p.hand, &p.profiles);
+    t.replay(&p.hand.actions)?;
+    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, ..Default::default() };
+    let raises: Option<Vec<i32>> = opts.raises.as_ref().map(|v| v.iter().map(|x| (x * p.scale).round() as i32).collect());
+    let d = t.decide(&cfg, raises.as_deref())?;
+    let s = &t.state;
+    let bb = p.hand.bb as f32;
+    let label = |a: Act| {
+        let all_in = is_all_in(s, a);
+        match a {
+            Act::Fold => "Retirarse".to_string(),
+            Act::Check => "Pasar".to_string(),
+            Act::Call if all_in => format!("Pagar all-in ({})", money(p.out(d.to_call))),
+            Act::Call => format!("Pagar {}", money(p.out(d.to_call))),
+            Act::RaiseTo(x) if all_in => format!("All-in ({})", money(p.out(x))),
+            Act::RaiseTo(x) if s.cur_bet == 0 => format!("Apostar {}", money(p.out(x))),
+            Act::RaiseTo(x) => format!("Subir a {}", money(p.out(x))),
+        }
+    };
+    let best = &d.choices[d.best];
+    let mut order: Vec<usize> = (0..d.choices.len()).collect();
+    order.sort_by(|&a, &b| d.choices[b].ev.total_cmp(&d.choices[a].ev));
+    let opponents: Vec<Value> = (0..s.n)
+        .filter(|&q| q != s.to_act && s.is_in(q))
+        .map(|q| {
+            let r = &t.ranges[q as usize];
+            let mut o = json!({
+                "seat": q,
+                "name": h.players[q as usize].name,
+                "width": round(range_width(r), 1),
+                "style": p.profiles[q as usize].style(),
+            });
+            if opts.ranges {
+                o["grid"] = json!(range_grid(r).iter().map(|&x| round(x, 2)).collect::<Vec<_>>());
+            }
+            o
+        })
+        .collect();
+    let hole = t.hole.ok_or("faltan las cartas del héroe")?;
+    let made = describe(hole, t.current_board());
+    let odds = d.to_call as f32 / (d.pot + d.to_call).max(1) as f32;
+    Ok(json!({
+        "action": p.act_str(best.act),
+        "label": label(best.act),
+        "ev_bb": round(best.ev / bb, 3),
+        "equity": round(d.equity, 4),
+        "pot_odds": round(odds, 4),
+        "pot": p.out(d.pot),
+        "to_call": p.out(d.to_call),
+        "hand": made,
+        "choices": order.iter().map(|&i| {
+            let c = &d.choices[i];
+            json!({
+                "action": p.act_str(c.act),
+                "label": label(c.act),
+                "ev_bb": round(c.ev / bb, 3),
+                "error_bb": if c.act == Act::Fold { 0.0 } else { round(c.se / bb, 3) },
+                "book": round(c.book, 3),
+                "best": i == d.best,
+            })
+        }).collect::<Vec<_>>(),
+        "opponents": opponents,
+        "reasons": reasons(&d, s, &made, bb, odds, &opponents),
+    }))
+}
+
+/// Los `f32` se redondean antes de salir: en JSON, 0,1 no debe llegar como 0,10000000149.
+fn round(x: f32, digits: i32) -> f64 {
+    let k = 10f64.powi(digits);
+    (x as f64 * k).round() / k
+}
+
+fn money(x: f64) -> String {
+    if (x - x.round()).abs() < 1e-9 {
+        format!("{x:.0}")
+    } else {
+        format!("{x:.2}").replace('.', ",")
+    }
+}
+
+fn pct(x: f32) -> String {
+    format!("{:.0} %", x * 100.0)
+}
+
+fn bbs(x: f32) -> String {
+    format!("{:+.1}", x).replace('.', ",")
+}
+
+/// Explicación breve, en español, de los números que hay detrás de la decisión.
+fn reasons(d: &crate::agent::Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Value]) -> Vec<String> {
+    let best = &d.choices[d.best];
+    let n = opps.len();
+    let mut out = Vec::new();
+    let against = if n == 1 { "contra lo que puede llevar tu rival".into() } else { format!("contra lo que pueden llevar tus {n} rivales") };
+    let what = if s.street == PREFLOP { format!("Con {made}") } else { format!("Tienes {made}:") };
+    out.push(format!("{what} ganas el {} de las veces {against}.", pct(d.equity)));
+    if d.to_call > 0 {
+        let cmp = if d.equity >= odds { "Tienes más de lo necesario" } else { "No llegas a lo necesario" };
+        out.push(format!("Para que pagar salga a cuenta hace falta ganar el {}. {cmp}.", pct(odds)));
+    }
+    let by = |k: fn(&Act) -> bool| d.choices.iter().filter(|c| k(&c.act)).max_by(|a, b| a.ev.total_cmp(&b.ev));
+    let passive = by(|a| matches!(a, Act::Check | Act::Call));
+    let raise = by(|a| matches!(a, Act::RaiseTo(_)));
+    let gain = |a: &crate::agent::Choice, b: &crate::agent::Choice| (a.ev - b.ev) / bb;
+    match (best.act, passive, raise) {
+        (Act::RaiseTo(_), Some(p), _) if gain(best, p) > 0.05 => {
+            let verb = if d.to_call > 0 { "pagar" } else { "pasar" };
+            let why = if d.equity > 0.5 { "te pagan manos peores" } else { "se retiran bastantes manos mejores" };
+            out.push(format!("Apostar fuerte rinde {} ciegas más que {verb}: {why}.", bbs(gain(best, p)).trim_start_matches('+')));
+        }
+        (Act::Check | Act::Call, _, Some(r)) if gain(best, r) > 0.05 => {
+            out.push(format!("Subir rendiría {} ciegas menos: te seguirían casi solo manos mejores.", bbs(gain(best, r)).trim_start_matches('+')));
+        }
+        (Act::Fold, Some(p), _) => out.push(format!("Pagar costaría de media {} ciegas.", bbs(-p.ev / bb).trim_start_matches('+'))),
+        _ => {}
+    }
+    for o in opps {
+        if let Some(style) = o["style"].as_str() {
+            out.push(format!("{}: {style}.", o["name"].as_str().filter(|x| !x.is_empty()).unwrap_or("Rival")));
+        }
+    }
+    out
+}
+
+/// Actualiza los perfiles tras una mano terminada. Devuelve uno por jugador.
+pub fn learn_from(plan: &Plan, h: &HandIn) -> Result<Value, String> {
+    let mut p = h.parse()?;
+    learn(plan, &p.hand, &p.shown, &mut p.profiles)?;
+    Ok(json!({
+        "profiles": p.profiles,
+        "styles": p.profiles.iter().map(|x| x.style()).collect::<Vec<_>>(),
+    }))
+}
+
+/// Acción de un bot de práctica con estilo propio, o de Farol si el estilo es `farol`.
+pub fn bot(plan: &Plan, h: &HandIn, style: &str, seed: u64, samples: u32) -> Result<Value, String> {
+    if style == "farol" {
+        let d = decide(plan, h, &DecideOpts { samples, boards: 60, seed, ranges: false, raises: None })?;
+        return Ok(json!({ "action": d["action"], "label": d["label"] }));
+    }
+    let human = Human::by_name(style).ok_or_else(|| format!("no hay ningún bot llamado «{style}»"))?;
+    let p = h.parse()?;
+    let s = p.state()?;
+    if s.over || s.to_act != p.hand.hero {
+        return Err("no es el turno de ese bot".into());
+    }
+    let hole = p.hand.hole.ok_or("faltan las cartas del bot")?;
+    let a = human.play(&s, hole, &p.hand.board, &mut Rng::new(seed));
+    // Las personas apuestan cantidades redondas.
+    let a = match (a, s.legal().raise) {
+        (Act::RaiseTo(x), Some((lo, hi))) if x < hi => {
+            let step = (p.hand.bb / 2).max(1);
+            Act::RaiseTo(((x + step / 2) / step * step).clamp(lo, hi))
+        }
+        _ => a,
+    };
+    Ok(json!({ "action": p.act_str(a) }))
+}
+
+/// Lo que se ve de una mesa ajena en un momento dado.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SeenIn {
+    /// Mano conocida hasta ahora (al menos el reparto inicial).
+    pub hand: HandIn,
+    pub board: Vec<String>,
+    /// Por asiento: sigue con cartas y lo que tiene apostado en esta ronda.
+    pub in_hand: Vec<bool>,
+    pub bets: Vec<f64>,
+    /// Fichas que le quedan a cada uno, si se ven.
+    #[serde(default)]
+    pub stacks: Vec<Option<f64>>,
+    /// Bote total, contando las apuestas de esta ronda.
+    #[serde(default)]
+    pub pot: Option<f64>,
+    #[serde(default)]
+    pub to_act: Option<u8>,
+}
+
+/// Completa la lista de acciones de `hand` para que lleve a lo que se ve.
+pub fn catch_up(x: &SeenIn) -> Result<Value, String> {
+    let p = x.hand.parse()?;
+    let s = p.state()?;
+    let n = s.n as usize;
+    if x.in_hand.len() != n || x.bets.len() != n {
+        return Err("hay que indicar todos los asientos".into());
+    }
+    let street = match x.board.len() {
+        0 => 0,
+        3 => 1,
+        4 => 2,
+        5 => 3,
+        k => return Err(format!("un tablero no puede tener {k} cartas")),
+    };
+    let int = |v: f64| (v * p.scale).round() as i32;
+    let bets: Vec<i32> = x.bets.iter().map(|&b| int(b)).collect();
+    let snap = Snapshot {
+        street,
+        in_hand: (0..n).filter(|&i| x.in_hand[i]).fold(0, |m, i| m | bit(i as u8)),
+        before: (0..n)
+            .map(|i| x.stacks.get(i).copied().flatten().map(|now| s.total(i as u8) - int(now) - bets[i]))
+            .collect(),
+        pot_before: x.pot.map(|t| int(t) - bets.iter().sum::<i32>()),
+        bets,
+        to_act: x.to_act,
+    };
+    let more = infer(&s, &snap)?;
+    let mut h = x.hand.clone();
+    h.board = x.board.clone();
+    h.actions.extend(more.iter().map(|&a| p.act_str(a)));
+    Ok(json!({ "hand": h, "added": more.len() }))
+}
+
+/// Baraja y reparte: 5 cartas comunes y 2 por jugador.
+pub fn deal(players: usize, seed: u64) -> Result<Value, String> {
+    if !(2..=MAXP).contains(&players) {
+        return Err(format!("la mesa admite de 2 a {MAXP} jugadores"));
+    }
+    let mut deck = vec![0u8; 5 + 2 * players];
+    Rng::new(seed).deal(&mut 0, &mut deck);
+    let c: Vec<String> = deck.iter().map(|&c| card_str(c)).collect();
+    Ok(json!({ "board": c[..5], "holes": c[5..].chunks(2).collect::<Vec<_>>() }))
+}
+
+/// Punto de entrada único: `{"op": "...", ...}` → `{"ok": ...}` o `{"error": "..."}`.
+pub fn call(plan: &Plan, request: &str) -> String {
+    let run = || -> Result<Value, String> {
+        let mut v: Value = serde_json::from_str(request).map_err(|e| format!("petición no válida: {e}"))?;
+        let op = v["op"].as_str().unwrap_or_default().to_string();
+        let mut take = |k: &str| v.get_mut(k).map(Value::take).unwrap_or(Value::Null);
+        fn read<T: serde::de::DeserializeOwned>(v: Value, what: &str) -> Result<T, String> {
+            serde_json::from_value(v).map_err(|e| format!("{what} no válido: {e}"))
+        }
+        let seed = |v: Value| v.as_u64().unwrap_or(1);
+        match op.as_str() {
+            "view" => view(&read(take("hand"), "mano")?),
+            "decide" => {
+                let opts = match take("opts") {
+                    Value::Null => DecideOpts::default(),
+                    o => read(o, "opciones")?,
+                };
+                decide(plan, &read(take("hand"), "mano")?, &opts)
+            }
+            "learn" => learn_from(plan, &read(take("hand"), "mano")?),
+            "bot" => {
+                let h = read(take("hand"), "mano")?;
+                let style: String = read(take("style"), "estilo")?;
+                let samples = take("samples").as_u64().unwrap_or(3000) as u32;
+                bot(plan, &h, &style, seed(take("seed")), samples)
+            }
+            "catch_up" => catch_up(&read(v, "mesa")?),
+            "deal" => deal(take("players").as_u64().unwrap_or(0) as usize, seed(take("seed"))),
+            "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION"), "preflop": plan.pre.keys.len(), "postflop": plan.post.keys.len() })),
+            _ => Err(format!("operación desconocida: «{op}»")),
+        }
+    };
+    match run() {
+        Ok(v) => json!({ "ok": v }),
+        Err(e) => json!({ "error": e }),
+    }
+    .to_string()
+}

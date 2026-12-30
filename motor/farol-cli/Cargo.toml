@@ -1,0 +1,13 @@
+[package]
+name = "farol-cli"
+description = "Entrenamiento, simulación y pruebas de Farol desde la terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "farol"
+path = "src/main.rs"
+
+[dependencies]
+farol-core = { path = "../farol-core" }

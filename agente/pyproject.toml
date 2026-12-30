@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "farol"
+version = "0.1.0"
+description = "Agente de Texas Hold'em: mira la mesa, decide y juega"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "aiohttp>=3.9",
+    "mss>=9",
+    "numpy>=1.26",
+    "onnxruntime>=1.17",
+    "pillow>=10",
+    "wasmtime>=20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+farol = "farol.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["farol*"]
+
+[tool.setuptools.package-data]
+farol = ["modelos/*", "web/**/*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "B905"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

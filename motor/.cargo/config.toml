@@ -1,0 +1,7 @@
+# El motor que se distribuye es el .wasm, igual para todos; el binario nativo solo sirve para
+# entrenar y medir en la máquina donde se compila, así que aprovecha todo su procesador.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=native"]
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
