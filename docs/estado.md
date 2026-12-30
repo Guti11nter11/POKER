@@ -97,8 +97,8 @@ Revisión del código de la rama `farol/mejoras-rapidez-interfaz` y correcciones
 
 - **La página nueva no se ha abierto todavía en el navegador**: puede tener fallos. Archivos cambiados:
   `analysis.js`, `live.js`, `practice.js`, `advisor.js`, `mode.js`, `app.js`, `index.html`, `farol.css`.
-- `test_pilot.py::test_plays_hands_by_itself` falla en los dos casos por una mano sin contar: en las dos
-  vueltas finales el piloto ya juega la mano siguiente. Parece cosa de la prueba; hay que confirmarlo.
+- `test_pilot.py` contiene pruebas de manos completas y de recomendaciones progresivas; todavía falta ejecutar
+  la suite Python/Windows sobre la rama de corrección y resolver cualquier fallo que aparezca.
 - La visión la escribió un ayudante que se cortó. Falta leerla con calma, pasar `test_vision_*.py` con los
   modelos nuevos, medir en mesas reales y ajustar `MIN_CONFIDENCE` en `pilot.py`.
 - `Follower.acted()` ya crea una copia de la mano antes de añadir la acción; el aviso antiguo sobre mutar el objeto enviado está resuelto.
