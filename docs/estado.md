@@ -122,6 +122,17 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   Las zonas a ignorar no se pueden detectar bien antes del paso 3: una barra que se encoge cambia cada
   píxel una sola vez. El paso 3 las aprenderá así: si una región cambia pero su lectura sale igual, esos
   píxeles se marcan como ruido.
+- **Prueba del paso 2 en la mesa real (usuario):** la calibración se completó y «en gran parte estaba bien».
+  Va algo más rápido, pero todavía no lo suficiente. La barra del tiempo no salió en rojo, como era de esperar
+  hasta el paso 3. Problemas que contó:
+  - Las apuestas se ven como una ficha pequeña con un número al lado («2», «16») entre el asiento y el
+    bote. Otras veces salen como fichas de colores con «6 c» o «2 c». Las pilas están en euros con coma
+    («12,02», «3,34») y el bote pone «Bote 102,36».
+  - Farol dijo que alguien tenía 16 puestas cuando eran 2: se asignan mal las apuestas a cada asiento, o se
+    leen mal.
+  - Una vez salió «Lo que se ve no cuadra con ninguna forma de jugar la mano» (seguidor), probablemente por
+    las apuestas mal leídas.
+  - Hay que preguntarle (o comprobar) en qué unidad están las apuestas: ¿«c» son céntimos?
 - **Pendiente:** pasos 3 y 4 (dejar de releer por el reloj y leer solo las regiones), 5 (candado del
   historial), 6 y 8–9.
 
