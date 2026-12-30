@@ -7,6 +7,7 @@ se ve no cuadra (sobre todo, lo que cuesta seguir), se dice en vez de inventarlo
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -89,6 +90,14 @@ def blinds_from_bets(bets: list[float], known: tuple[float, float] | None = None
     return options
 
 
+def rough_blinds(spent: float, cards: int) -> tuple[float, float]:
+    """Unas ciegas verosímiles para una mano ya empezada en la que cada uno ha puesto `spent`."""
+    target = spent / {3: 2.5, 4: 5, 5: 9}.get(cards, 5)
+    unit = 10 ** math.floor(math.log10(target))
+    big = max(m * unit for m in (1, 2, 5) if m * unit <= target * 1.001)
+    return big / 2, big
+
+
 class Follower:
     def __init__(self, brain: Brain, rivals: Rivals, fixed_blinds: tuple[float, float] | None = None):
         self.brain = brain
@@ -105,6 +114,8 @@ class Follower:
         self._dealers: list[int] = [0]
         #: Lo mismo con las ciegas y los antes, y lo que cuesta creer cada opción.
         self._stakes: list[tuple[dict, float]] = []
+        #: Si las ciegas de esta mano se han calculado a ojo.
+        self._rough = False
         #: Sitio de quien repartió la mano anterior: `None` si no se sabe, "héroe" si fue él.
         self._last_button: tuple[float, float] | str | None = None
         #: Si el bote que enseña la app ya cuenta las apuestas de la ronda. `None` = aún no se sabe.
@@ -179,18 +190,31 @@ class Follower:
             raise Unsure("no veo a ningún rival en la mesa")
         if n > 9:
             raise Unsure(f"veo {n} jugadores y como mucho pueden ser 9")
-        blinds = sorted(self._possible_blinds(view, bets, preflop).items(), key=lambda b: b[1])
+        inside = [True, *(s.in_hand is not False for s in seats)]
+        middle = max(0.0, view.pot - sum(bets)) if view.board and view.pot else 0.0
+        blinds = self._possible_blinds(view, bets)
+        self._rough = not blinds and middle > 0
+        if self._rough:
+            blinds = {rough_blinds(middle / sum(inside), len(view.board)): 0.0}
         if not blinds:
             raise Unsure("no sé cuánto valen las ciegas: escríbelas en los ajustes")
         self._stakes = [
-            ({"sb": sb, "bb": bb, **self._antes(view, bets, sb, bb, preflop)}, cost) for (sb, bb), cost in blinds
+            ({"sb": sb, "bb": bb, **self._antes(view, bets, sb, bb, preflop)}, cost)
+            for (sb, bb), cost in sorted(blinds.items(), key=lambda b: b[1])
         ]
-        sb, bb = self.blinds = blinds[0][0]
+        sb, bb = self._stakes[0][0]["sb"], self._stakes[0][0]["bb"]
+        self._dealers = self._find_dealers(view, bets, sb, bb)
+
+        # Lo que puso cada uno en rondas que no se han visto: quien ya no está, como mucho su ciega,
+        # y los demás el resto a partes iguales. Así el bote cuadra aunque no se sepa la historia.
+        spent = [0.0] * n
+        if middle:
+            for seat, blind in zip(_blind_seats(self._dealers[0], n), (sb, bb)):
+                spent[seat] = 0.0 if inside[seat] else blind
+            each = max(bb, (middle - sum(spent)) / sum(inside))
+            spent = [each if here else x for here, x in zip(inside, spent)]
 
         previous = {p.name: p.stack for p in self.players}
-        # Lo que cada uno puso en rondas que no se han visto: a falta de datos, a partes iguales.
-        inside = 1 + sum(s.in_hand is not False for s in seats)
-        before = 0.0 if preflop or not view.pot else max(0.0, view.pot - sum(bets)) / inside
         seen = [view.hero_stack, *(s.stack for s in seats)]
         known = [s for s in seen if s]
         typical = statistics.median(known) if known else 100 * bb
@@ -199,11 +223,9 @@ class Follower:
             name = "Tú" if i == 0 else self._name(seats[i - 1], i)
             if stack is None:
                 stack = previous.get(name, typical)
-            self.players.append(
-                Player(name, None if i == 0 else seats[i - 1].box.center, max(stack + bets[i] + before, bb))
-            )
+            start = max(stack + bets[i] + spent[i], bb)
+            self.players.append(Player(name, None if i == 0 else seats[i - 1].box.center, start))
         self.opened += 1
-        self._dealers = self._find_dealers(view, bets, sb, bb)
         self._start = {
             "players": [{"name": p.name, "stack": round(p.stack, 2)} for p in self.players],
             "button": self._dealers[0],
@@ -215,11 +237,11 @@ class Follower:
         self.hand = {**self._start, "players": [dict(p) for p in self._start["players"]]}
         self._set_hole(view.hole)
 
-    def _possible_blinds(self, view: TableView, bets: list[float], preflop: bool) -> dict[tuple[float, float], float]:
+    def _possible_blinds(self, view: TableView, bets: list[float]) -> dict[tuple[float, float], float]:
         """Las ciegas que se saben seguro o, si no, las que podrían ser."""
         if sure := self.fixed_blinds or read_blinds([t.text for t in view.texts]):
             return {sure: 0.0}
-        if preflop:
+        if not view.board:
             return blinds_from_bets(bets, self.blinds)
         return {self.blinds: 0.0} if self.blinds else {}
 
@@ -244,29 +266,29 @@ class Follower:
                 return [i]
         # Sin ficha de repartidor a la vista: primero el siguiente al de la mano anterior y, por
         # encima de eso, las posiciones en las que cuadran las ciegas.
-        after = self._after_last_button(n)
+        after = self._after_last_button(view.seats)
         order = [(after + k) % n for k in range(n)]
         if view.board:
             return order
         folded = [False, *(s.in_hand is False for s in view.seats)]
 
         def fits(b: int) -> int:
-            small, big = (b, (b + 1) % n) if n == 2 else ((b + 1) % n, (b + 2) % n)
             points = 0
-            for seat, blind in ((small, sb), (big, bb)):
+            for seat, blind in zip(_blind_seats(b, n), (sb, bb)):
                 points += 4 if same_amount(bets[seat], blind) else 2 if bets[seat] > blind else folded[seat]
             return points
 
         return sorted(order, key=fits, reverse=True)
 
-    def _after_last_button(self, n: int) -> int:
+    def _after_last_button(self, seats: list[Seat]) -> int:
         """El asiento siguiente al que repartió la mano anterior."""
         last = self._last_button
         if last is None:
             return 0
         if last == "héroe":
-            return 1 % n
-        return (min(range(1, n), key=lambda i: _distance(self.players[i].center, last)) + 1) % n
+            return 1
+        nearest = min(range(len(seats)), key=lambda i: _distance(seats[i].box.center, last))
+        return (nearest + 2) % (len(seats) + 1)
 
     # --- Sigue la mano -----------------------------------------------------------------------------
 
@@ -345,7 +367,8 @@ class Follower:
         _, doubt, self.hand, after, note = best
         dealer = self.hand["button"]
         self._start = {**self.hand, "actions": [], "board": []}
-        self.blinds = self.hand["sb"], self.hand["bb"]
+        if not self._rough:
+            self.blinds = self.hand["sb"], self.hand["bb"]
         self._last_button = self.players[dealer].center or "héroe"
         self._learn_pot_style(after, view, bets)
         if not view.my_turn:
@@ -353,6 +376,11 @@ class Follower:
         notes = [note] if note else []
         if doubt >= 1:
             notes.append("Alguna cantidad de la mesa no se ve bien.")
+        if self._rough:
+            notes.append(
+                f"No he visto las ciegas y calculo a ojo que son {self.hand['sb']:g}/{self.hand['bb']:g}. "
+                "Puedes escribirlas en los ajustes."
+            )
         return Situation(self._with_profiles(self.hand), after, round(doubt, 2), notes)
 
     def _starting_points(self) -> list[tuple[dict, float, str]]:
@@ -418,6 +446,12 @@ class Follower:
             if profile := self.rivals.profile(p["name"]):
                 p["profile"] = profile
         return {**hand, "players": players}
+
+
+def _blind_seats(dealer: int, n: int) -> tuple[int, int]:
+    """Quién pone la ciega pequeña y quién la grande. Con dos jugadores, la pequeña es del repartidor."""
+    small = dealer if n == 2 else (dealer + 1) % n
+    return small, (small + 1) % n
 
 
 def _distance(a: tuple[float, float], b: tuple[float, float]) -> float:

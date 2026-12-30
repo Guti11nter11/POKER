@@ -7,6 +7,8 @@ saber nada de monitores, escalas ni teléfonos.
 from __future__ import annotations
 
 import io
+import logging
+import os
 import subprocess
 import sys
 import threading
@@ -15,6 +17,8 @@ from typing import Protocol
 
 import numpy as np
 from PIL import Image
+
+log = logging.getLogger("farol")
 
 
 class SourceError(Exception):
@@ -64,14 +68,39 @@ def _capture():
     # mss no admite usar el mismo objeto desde varios hilos: uno por hilo.
     local = _capture.local
     if not hasattr(local, "sct"):
+        _ask_mac("CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess", "Grabación de pantalla")
         try:
             local.sct = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
         except Exception as e:
-            raise SourceError(f"No puedo ver la pantalla: {e}") from e
+            raise SourceError(_blind(e)) from e
     return local.sct
 
 
 _capture.local = threading.local()
+
+
+def _blind(error: Exception) -> str:
+    log.warning("captura de pantalla: %s", error)
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return "Este escritorio (Wayland) no deja ver la pantalla. Cierra la sesión y vuelve a entrar eligiendo «Xorg»."
+    return "No puedo ver la pantalla de este ordenador."
+
+
+def _ask_mac(check: str, request: str, section: str) -> None:
+    """En Mac hay que dar permiso a mano; sin él, las capturas salen sin ventanas y los clics se pierden."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import Quartz
+
+        allowed = getattr(Quartz, check)() or getattr(Quartz, request)()
+    except (ImportError, AttributeError):
+        return
+    if not allowed:
+        raise SourceError(
+            f"Falta un permiso del Mac: Ajustes del Sistema, Privacidad y seguridad, «{section}». "
+            "Activa Terminal y vuelve a abrir Farol."
+        )
 
 
 def monitors() -> list[dict]:
@@ -110,18 +139,22 @@ class Screen:
     def grab(self) -> np.ndarray:
         try:
             shot = _capture().grab(self._area)
+        except SourceError:
+            raise
         except Exception as e:
-            raise SourceError(f"No puedo ver la pantalla: {e}") from e
+            raise SourceError(_blind(e)) from e
         # En las pantallas Retina la imagen trae más píxeles que la zona pedida.
         self._scale = shot.width / self._area["width"]
         return np.frombuffer(shot.rgb, np.uint8).reshape(shot.height, shot.width, 3)
 
     def _controller(self):
         if self._mouse is None:
+            _ask_mac("CGPreflightPostEventAccess", "CGRequestPostEventAccess", "Accesibilidad")
             try:
                 from pynput import mouse
             except Exception as e:
-                raise SourceError(f"No puedo mover el ratón en este ordenador: {e}") from e
+                log.warning("ratón: %s", e)
+                raise SourceError("No puedo mover el ratón en este ordenador.") from e
             self._buttons, self._mouse = mouse.Button, mouse.Controller()
         return self._mouse
 

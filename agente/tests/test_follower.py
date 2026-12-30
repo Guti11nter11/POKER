@@ -6,7 +6,7 @@ import random
 import pytest
 from fake_app import FakeApp
 
-from farol.follower import Follower, Unsure, blinds_from_bets, read_blinds
+from farol.follower import Follower, Unsure, blinds_from_bets, read_blinds, rough_blinds
 from farol.storage import Rivals
 
 
@@ -151,6 +151,26 @@ def test_blinds():
     # Si solo se ve una apuesta, puede ser la grande o la pequeña.
     assert set(blinds_from_bets([0, 50, 0])) == {(25, 50), (50, 100)}
     assert blinds_from_bets([0, 0, 0]) == {}
+
+
+def test_starts_in_the_middle_of_a_hand(brain, follower):
+    """Si se empieza a mirar con la mano a medias y sin saber las ciegas, se calculan a ojo y se avisa."""
+    assert rough_blinds(50, 3) == (10, 20)
+    assert rough_blinds(3, 3) == (0.5, 1)
+    app = FakeApp(brain, 4, seed=11)
+    while app.step() is False or not app.view().board:
+        if app.state["over"]:
+            app.new_hand()
+        else:
+            app.apply("x" if app.state["legal"]["to_call"] == 0 else "c")
+    situation = follower.update(app.view())
+    check(situation, app)
+    assert "a ojo" in situation.notes[-1]
+    # En la siguiente mano ya se ven de verdad.
+    app.new_hand()
+    app.step()
+    assert "a ojo" not in str(follower.update(app.view()).notes)
+    assert follower.blinds == (app.sb, app.bb)
 
 
 @pytest.mark.parametrize("players", [2, 3, 6])
