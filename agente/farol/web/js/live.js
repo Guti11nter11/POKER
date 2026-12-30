@@ -407,6 +407,7 @@ export class Live {
         el('div', { class: 'dos' }, number('Pequeña', blinds[0], 'Automática', (v) => { blinds[0] = v; }), number('Grande', blinds[1], 'Automática', (v) => { blinds[1] = v; }))),
       el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: voice, onchange: (e) => { voice = e.target.checked; } }), el('span', {}, 'Decirme la jugada en voz alta')),
       el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: sound, onchange: (e) => { sound = e.target.checked; } }), el('span', {}, 'Avisarme con un sonido si no ve bien la mesa')),
+      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: !!s.timing, onchange: (e) => { s.timing = e.target.checked; } }), el('span', {}, 'Medir tiempos (para saber qué va lento)')),
       el('div', { class: 'pie' }, el('button', { type: 'submit', class: 'principal' }, 'Guardar')));
     form.addEventListener('submit', () => {
       store.set('directo.sonido', sound);

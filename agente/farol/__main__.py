@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import sys
+import time
 import webbrowser
 from dataclasses import asdict
 from pathlib import Path
@@ -50,9 +51,22 @@ def _read(path: Path) -> None:
     import numpy as np
     from PIL import Image
 
+    from .timing import clock
     from .vision.table import TableReader
 
-    view = TableReader().interpret(np.asarray(Image.open(path).convert("RGB")))
+    img = np.asarray(Image.open(path).convert("RGB"))
+    reader = TableReader()
+    clock.turn_on(None)
+    start = time.perf_counter()
+    view = reader.interpret(img)
+    first = time.perf_counter() - start
+    clock.take()
+    # La segunda vez los modelos ya están abiertos: es lo que tarda de verdad durante la partida.
+    start = time.perf_counter()
+    view = reader.interpret(img)
+    again = time.perf_counter() - start
+    phases = clock.take()["fases"]
+    clock.turn_off()
     seen = {
         "tus cartas": view.hole,
         "mesa": view.board,
@@ -64,6 +78,11 @@ def _read(path: Path) -> None:
         "rivales": [{k: v for k, v in asdict(s).items() if k not in ("box", "regions")} for s in view.seats],
         "seguridad": round(view.confidence, 3),
         "problemas": view.problems,
+        "tiempos_ms": {
+            "primera_lectura": round(1000 * first),
+            "lectura": round(1000 * again),
+            **{k: round(1000 * sum(v)) for k, v in phases.items()},
+        },
     }
     print(json.dumps(seen, ensure_ascii=False, indent=2))
 
@@ -78,7 +97,16 @@ def main() -> None:
     parser.add_argument(
         "--leer", type=Path, metavar="CAPTURA", help="enseñar lo que se entiende de una captura y salir"
     )
+    parser.add_argument("--tiempos", action="store_true", help="resumir los tiempos medidos y salir")
     args = parser.parse_args()
+    if args.tiempos:
+        from .storage import data_dir
+        from .timing import load, report
+
+        path = data_dir() / "registro" / "tiempos.jsonl"
+        print(report(load(path)))
+        print(f"\n(Archivo: {path})")
+        return
     if args.leer:
         _read(args.leer)
         return

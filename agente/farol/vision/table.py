@@ -16,6 +16,7 @@ from itertools import pairwise
 
 import numpy as np
 
+from ..timing import clock
 from .cards import CardReader
 from .profile import Profile, Region, SeatRegions
 from .text import TextReader, find_amounts
@@ -285,7 +286,12 @@ class _Table:
     @cached_property
     def _everywhere(self) -> tuple[list[SeenCard], list[SeenCard]]:
         """Cartas y botones de repartidor de toda la imagen. Es lo que más tarda: solo si hace falta."""
-        return self.reader.cards.scan(self.img)
+        with clock.phase("cartas_global"):
+            return self.reader.cards.scan(self.img)
+
+    def _card(self, img: np.ndarray, box: Box):
+        with clock.phase("carta_region"):
+            return self.reader.cards.read(img, box)
 
     def read(self) -> TableView:
         view, profile = self.view, self.profile
@@ -293,7 +299,8 @@ class _Table:
         known = known and bool(profile.seats) and all(s.cards for s in profile.seats)
         if not known:
             view.cards = list(self._everywhere[0])
-        view.texts = self.reader.texts.find(self.img)
+        with clock.phase("texto_global"):
+            view.texts = self.reader.texts.find(self.img)
         faces = [c for c in view.cards if c.code != "??"]
         backs = [c for c in view.cards if c.code == "??"]
         self._find_board(faces)
@@ -327,7 +334,11 @@ class _Table:
     def _inside(self, region: Region) -> list[SeenText]:
         """Textos de una región fija. Si en la pasada general no salió ninguno, se mira de cerca."""
         box = self._area(region)
-        return [t for t in self.view.texts if _covered(t.box, box) > 0.6] or self.reader.texts.find(self.img, box)
+        found = [t for t in self.view.texts if _covered(t.box, box) > 0.6]
+        if found:
+            return found
+        with clock.phase("texto_region"):
+            return self.reader.texts.find(self.img, box)
 
     def _marked(self, region: Region) -> bool:
         """¿Está el botón de repartidor en esa región?"""
@@ -359,7 +370,7 @@ class _Table:
         if len(self.profile.board) == 5:
             slots = [self._area(r) for r in self.profile.board]
             self.middle = _center(_union(slots))
-            seen = [self.reader.cards.read(self.img, box) for box in slots]
+            seen = [self._card(self.img, box) for box in slots]
             shown = [c is not None and c.code != "??" for c in seen]
             self.board = [c for c, ok in zip(seen, shown) if ok]
             # Se reparten de izquierda a derecha: un hueco antes de una carta es una carta sin leer.
@@ -399,7 +410,7 @@ class _Table:
                 continue
             if any(_covered(c.box, box) > 0.3 for c in faces):
                 continue
-            card = self.reader.cards.read(self.img, box)
+            card = self._card(self.img, box)
             if card is not None and card.code != "??":
                 found.append(card)
             elif k < between:
@@ -420,7 +431,7 @@ class _Table:
     def _find_hole(self, faces: list[SeenCard]) -> None:
         width, height = self.size
         if len(self.profile.hole) == 2:
-            seen = [self.reader.cards.read(self.img, self._area(r)) for r in self.profile.hole]
+            seen = [self._card(self.img, self._area(r)) for r in self.profile.hole]
             self.hole = [c for c in seen if c is not None and c.code != "??"]
         else:
             top = min((c.box.y for c in self.board), default=0)
@@ -855,7 +866,7 @@ class _Table:
             if regions.bet:
                 seat.bet = (_first_amount(self._inside(regions.bet)) or (0.0,))[0]
             if regions.cards and seat.in_hand is None:
-                seat.in_hand = self.reader.cards.read(self.img, areas["cards"]) is not None
+                seat.in_hand = self._card(self.img, areas["cards"]) is not None
             if regions.dealer and self._marked(regions.dealer):
                 seat.dealer = True
                 seat.regions["dealer"] = areas["dealer"]

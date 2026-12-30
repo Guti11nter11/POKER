@@ -17,12 +17,15 @@ from .link import Link, LinkError, clean_origin
 from .pilot import Options, Pilot
 from .screen import SourceError, android_devices, monitors, open_source
 from .storage import JsonFile, Rivals, data_dir
+from .timing import clock
 from .vision.profile import Profile
 
 DEFAULTS: dict[str, Any] = {
     "source": {"kind": "conexion", "page": None, "monitor": 1, "region": None, "serial": None},
     "blinds": None,
     "style": {"risk": 0, "bluffs": 0, "hands": 0, "friends": "normales"},
+    #: Medir cuánto tarda cada fase (se guarda en registro/tiempos.jsonl).
+    "timing": False,
 }
 HISTORY_LIMIT = 5000
 
@@ -65,6 +68,7 @@ def clean_settings(data: dict) -> dict:
         if small and big and small <= big:
             out["blinds"] = [small, big]
     out["style"] = _clean_style(data.get("style"))
+    out["timing"] = data.get("timing") is True
     return out
 
 
@@ -237,6 +241,10 @@ class Service:
         o, s = pilot.options, self.settings
         o.blinds = tuple(s["blinds"]) if s["blinds"] else None
         o.style = dict(s["style"])
+        if s["timing"]:
+            clock.turn_on(self.folder / "registro" / "tiempos.jsonl")
+        elif clock.enabled:
+            clock.turn_off()
         if isinstance(pilot, Pilot):
             pilot.follower.fixed_blinds = o.blinds
 
@@ -268,6 +276,10 @@ class _WithProfile:
 
     def __init__(self, reader: Any, service: Service):
         self._reader, self._service = reader, service
+
+    @property
+    def profile(self) -> Profile:
+        return self._service.profile
 
     def interpret(self, img: np.ndarray):
         return self._reader.interpret(img, self._service.profile)

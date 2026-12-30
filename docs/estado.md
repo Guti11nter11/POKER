@@ -86,6 +86,23 @@ Estas pruebas demuestran que los módulos probados se comportan como esperan sus
 - La instalación inicial necesita internet y descarga la versión más reciente de uv; las dependencias Python declaran versiones mínimas y aún no están completamente fijadas con un lock reproducible. Conviene fijar versión y verificar integridad del instalador de uv, y generar un lock de dependencias.
 - La CI Rust compila el WebAssembly, pero todavía no compara automáticamente el binario generado con agente/farol/modelos/farol.wasm. El historial muestra que el Wasm se actualizó junto a los cambios relevantes de Rust, pero la comprobación de igualdad reproducible puede mejorarse.
 
+## Encargo «reloj y zonas» (rama farol/reloj-y-zonas)
+
+Objetivo: que el consejo llegue a tiempo aunque la mesa tenga un reloj de cuenta atrás y animaciones.
+Turno detectado → consejo provisional en menos de 0,5 s y confirmado en menos de 1,5 s, sin perder precisión.
+Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño antes de programarlos.
+
+- **Paso 1 (hecho): medir.** `agente/farol/timing.py` mide cada fase: captura, comparación, lectura completa,
+  cartas y textos en toda la imagen, cartas y textos por región, seguidor, espera de la segunda lectura, cada
+  llamada al motor y «turno → consejo provisional / confirmado». También cuenta por minuto las lecturas
+  completas, las que se deben solo a cambios fuera de las regiones del perfil, y las simulaciones.
+  Se enciende en Ajustes de la partida («Medir tiempos»; ajuste `timing`, apagado por defecto). Se guarda en
+  `%APPDATA%\Farol\registro\tiempos.jsonl` y `INICIAR.bat --tiempos` lo resume (media, mediana, p90 y
+  máximo). `--leer` añade `tiempos_ms`. Hay 7 pruebas nuevas (179 en total).
+  Al revisar el código: la causa 6 existe, pero se debe a la huella que guarda el motor
+  (api.rs `think`, que incluye `raises`). En turno ajeno no se pasan tamaños de subida y en turno propio sí.
+- **Pendiente:** el usuario mide en su PC y envía el resumen; después, pasos 2–9.
+
 ## Prioridades siguientes
 
 1. Crear la calibración guiada para esta aplicación privada y comprobar que el perfil se guarda y reutiliza.

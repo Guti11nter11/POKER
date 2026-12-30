@@ -19,6 +19,7 @@ from .brain import Brain, BrainError
 from .follower import Follower, Situation, Unsure, same_amount
 from .screen import Source, SourceError
 from .storage import Rivals
+from .timing import clock
 from .vision.types import TableView
 
 #: Por debajo de esta seguridad en la lectura no se aconseja.
@@ -34,6 +35,8 @@ SAMPLES_PER_TICK = 1_000
 #: Tiempo de cálculo cooperativo antes de volver a capturar la mesa visual.
 #: No es un plazo duro: una llamada individual del motor no se puede interrumpir.
 SLICE = 0.025
+#: Cada cuánto se guardan los tiempos medidos, en segundos.
+FLUSH = 5.0
 #: Manos simuladas a partir de las cuales el resultado ya no cambia.
 ENOUGH = 400_000
 
@@ -92,6 +95,11 @@ class Pilot:
         self._last_key: tuple | None = None
         self._turn_since: float | None = None
         self._thought: Thought | None = None
+        #: Para el cronómetro: cuándo se vio por primera vez la lectura que se espera confirmar
+        #: y qué tiempos de consejo de este turno ya se han apuntado.
+        self._key_since = 0.0
+        self._timed: set[str] = set()
+        self._flushed = time.monotonic()
         #: Número de la mano en curso, fichas con las que se empezó y ciega grande.
         self._stake: tuple[int, float, float] | None = None
         #: Con cuántas fichas se sentó: lo que se suele volver a comprar.
@@ -117,7 +125,11 @@ class Pilot:
             except SourceError as e:
                 self._tell("ciego", str(e))
                 pause = 2.0
+            if clock.enabled and time.monotonic() - self._flushed > FLUSH:
+                clock.flush()
+                self._flushed = time.monotonic()
             self._stop.wait(pause)
+        clock.flush()
 
     def stop(self) -> None:
         self._stop.set()
@@ -132,7 +144,8 @@ class Pilot:
         self._new_turn()
         problem = None
         try:
-            self.follower.update(view)
+            with clock.phase("seguidor"):
+                self.follower.update(view)
         except Unsure as e:
             problem = str(e)
         except BrainError as e:
@@ -159,15 +172,27 @@ class Pilot:
         end = time.monotonic() + SLICE
         while True:
             style = self.options.style
-            result = self.brain.think(hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style)
+            with clock.phase("motor"):
+                result = self.brain.think(
+                    hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style
+                )
+            clock.count("muestras", SAMPLES_PER_TICK)
             if settled(result) or time.monotonic() > end:
                 return result
 
     def _look(self) -> TableView:
         """Captura y lee la mesa. Si la imagen es idéntica a la anterior no se vuelve a leer."""
-        img = self.source.grab()
-        if self.frame is None or not np.array_equal(img, self.frame):
-            self._view = self.reader.interpret(img)
+        with clock.phase("captura"):
+            img = self.source.grab()
+        with clock.phase("comparar"):
+            changed = self.frame is None or not np.array_equal(img, self.frame)
+        if changed:
+            if clock.enabled:
+                clock.count("lecturas")
+                if self.frame is not None and only_outside(self.frame, img, getattr(self.reader, "profile", None)):
+                    clock.count("lecturas_fuera")
+            with clock.phase("interpretar"):
+                self._view = self.reader.interpret(img)
             self.frame = img
             self.frame_id += 1
         return self._view
@@ -181,11 +206,15 @@ class Pilot:
             return self._unsure(view, _sentence(what))
         # Dos lecturas iguales seguidas: así no se decide con las cartas a medio repartir.
         if key != self._last_key:
-            self._last_key = key
+            self._last_key, self._key_since = key, now
             return 0.2
+        if "espera" not in self._timed:
+            self._timed.add("espera")
+            clock.add("espera_confirmar", now - self._key_since)
         if self._thought is None or self._thought.key != key:
             try:
-                situation = self.follower.update(view)
+                with clock.phase("seguidor"):
+                    situation = self.follower.update(view)
             except (Unsure, BrainError) as e:
                 return self._unsure(view, _sentence(str(e)))
             self._count_hand()
@@ -204,17 +233,27 @@ class Pilot:
             limit = self.options.think or THINK
             thought.done = settled(decision) or time.monotonic() - thought.since > limit
             if not thought.done:
+                self._timed_advice("provisional")
                 table = self._table()
                 self._tell("pensando", "Simulando…", situation=table, analysis=decision, busy=True,
                            notes=situation.notes)
                 return 0.0
         decision = thought.result
+        self._timed_advice("provisional")
+        self._timed_advice("confirmado")
         self._tell("consejo", advice(decision), situation=self._table(),
                    analysis=decision, busy=False, notes=situation.notes)
         return 0.3
 
     def _new_turn(self) -> None:
         self._last_key = self._thought = self._turn_since = None
+        self._timed.clear()
+
+    def _timed_advice(self, which: str) -> None:
+        """Apunta una sola vez por turno cuánto tardó en salir el consejo."""
+        if clock.enabled and which not in self._timed and self._turn_since is not None:
+            self._timed.add(which)
+            clock.add(which, time.monotonic() - self._turn_since)
 
     @staticmethod
     def _sizes(view: TableView, situation: Situation) -> list[float] | None:
@@ -284,6 +323,35 @@ class Pilot:
         v = self._view
         size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
         return {**self.state, "size": size, "confidence": round(v.confidence, 3), "seen": _boxes(v)}
+
+
+def only_outside(old: np.ndarray, new: np.ndarray, profile: Any) -> bool:
+    """Si todo lo que ha cambiado entre dos capturas queda fuera de las regiones del perfil.
+
+    Sin perfil (o sin regiones) no se sabe: devuelve False. Solo se usa para medir.
+    """
+    regions = profile_regions(profile)
+    if not regions or old.shape != new.shape:
+        return False
+    moved = np.any(old != new, axis=-1) if old.ndim == 3 else old != new
+    height, width = moved.shape
+    for x, y, w, h in regions:
+        x0, y0 = int(x * width), int(y * height)
+        x1, y1 = int(np.ceil((x + w) * width)), int(np.ceil((y + h) * height))
+        if moved[y0:y1, x0:x1].any():
+            return False
+    return True
+
+
+def profile_regions(profile: Any) -> list[tuple]:
+    """Todas las regiones de un perfil, en proporciones (x, y, ancho, alto)."""
+    if profile is None:
+        return []
+    out = [*profile.hole, *profile.board, *profile.buttons.values()]
+    out += [r for r in (profile.pot, profile.hero_stack, profile.hero_bet, profile.hero_dealer) if r]
+    for seat in profile.seats:
+        out += [r for r in (seat.name, seat.stack, seat.bet, seat.cards, seat.dealer) if r]
+    return out
 
 
 def _key(view: TableView) -> tuple:
