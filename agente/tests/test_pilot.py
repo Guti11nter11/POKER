@@ -178,3 +178,20 @@ def test_changing_the_style_mid_turn_thinks_again(brain, tmp_path):
     for _ in range(4):
         pilot.tick()
     assert told[-1]["phase"] == "consejo" and told[-1]["analysis"]["standard"]["cost_bb"] >= 0
+
+
+def test_screen_says_my_turn_but_hand_does_not(brain, tmp_path, monkeypatch):
+    """Si la mano reconstruida no está en el turno del héroe, avisa y sigue, sin pararse (pasó en Windows)."""
+    from farol.follower import Situation
+
+    pilot, _, told, _ = make(brain, tmp_path)
+    real = pilot.follower.update
+
+    def without_turn(view):
+        s = real(view)
+        return Situation(s.hand, {k: v for k, v in s.view.items() if k != "legal"}, s.doubt, s.notes)
+
+    monkeypatch.setattr(pilot.follower, "update", without_turn)
+    for _ in range(6):
+        pilot.tick()
+    assert told and all(t["phase"] != "consejo" for t in told)

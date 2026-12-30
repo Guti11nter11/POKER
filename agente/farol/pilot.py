@@ -222,6 +222,9 @@ class Pilot:
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
                 return self._unsure(view, "Lo que veo en la mesa no cuadra.")
+            if "legal" not in situation.view:
+                # La pantalla dice que te toca, pero la mano reconstruida aún no: se espera otra lectura.
+                return self._unsure(view, "Todavía no sé qué ha hecho cada uno antes que tú.")
             self._thought = Thought(key, situation, self._sizes(view, situation), now)
         thought = self._thought
         situation = thought.situation
