@@ -429,7 +429,6 @@ mod tests {
                 }
             }
         }
-        eprintln!("mal {wrong} de {looks}");
         assert!(wrong * 1000 < looks, "mal {wrong} de {looks}");
     }
 
