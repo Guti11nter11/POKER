@@ -338,6 +338,10 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     - Sin perfil, cartas sin placa cerca no son un rival si los demás tienen nombre (las de quien tiene
       «Salió de la mesa» encima de la placa).
     - Las cartas boca abajo rojas también salen «en la mano»; el tiburón (retirado), fuera.
+  - `tema2_final_mano.png` (final de mano en el torneo: ercasi14 «WINNER» con dorsos, el resto con avatar):
+    todo bien salvo el círculo «50» de JOSEMONFOR leído como apuesta (naranja 0,25 en este tema). Umbral
+    del círculo: 0,22 para 2–3 cifras y 0,27 para un «0» solo (las fichas de un all-in en amarillo dan
+    0,20). Las fichas nunca pasan de 0,14. 228 pruebas.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

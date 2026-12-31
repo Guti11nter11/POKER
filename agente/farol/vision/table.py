@@ -270,7 +270,11 @@ def without_orange(img: np.ndarray, texts: list[SeenText]) -> list[SeenText]:
     def badge(t: SeenText) -> bool:
         b, k = t.box, max(2, t.box.h // 6)
         inner = Box(b.x + k, b.y + k, b.w - 2 * k, b.h - 2 * k)
-        return t.text.strip().isdigit() and len(t.text.strip()) <= 3 and (_share(img, inner, _orange) or 0) >= 0.27
+        digits = t.text.strip()
+        if not digits.isdigit() or len(digits) > 3:
+            return False
+        # Un «0» solo puede ser las fichas de quien va all-in (en amarillo: 0,20): se exige más naranja.
+        return (_share(img, inner, _orange) or 0) >= (0.27 if len(digits) == 1 else 0.22)
 
     return [t for t in texts if not badge(t)]
 

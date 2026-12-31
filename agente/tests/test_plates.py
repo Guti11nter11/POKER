@@ -73,3 +73,12 @@ def test_tournament_table_other_theme(reader, name, turn, acting, folded):
     assert [acting in (s.name or "") for s in view.seats if s.acting] == ([True] if acting else [])
     assert [folded in (s.name or "") for s in view.seats if s.in_hand is False] == ([True] if folded else [])
     assert sorted(s.bet for s in view.seats if s.bet) == [25, 50]
+
+
+def test_tournament_end_of_hand(reader):
+    """Final de mano: ercasi14 gana sin enseñar (dorsos y «WINNER»), los demás retirados (avatares)."""
+    view = reader.interpret(np.asarray(Image.open(HERE / "tema2_final_mano.png").convert("RGB")))
+    assert view.board == ["7h", "2s", "Qh", "9d", "3d"] and view.pot == 3465 and view.hero_stack == 1522
+    assert [s.name for s in view.seats if s.in_hand] == ["ercasi14"]
+    assert all(s.bet == 0 for s in view.seats)  # el círculo «50» de JOSEMONFOR no es una apuesta
+    assert [s.name for s in view.seats if s.dealer] == ["ivanadrian82"]
