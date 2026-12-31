@@ -222,10 +222,13 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     apuesta o fichas que cambian, tratarlo como que sigue en la mano en vez de parar; 2) que la confianza
     que se enseña baje cuando el seguidor duda o no ve rivales; 3) volver a medir. Pedir al usuario una
     captura entera de ese momento y `INICIAR.bat --leer captura.png`.
-  - El usuario manda capturas por partes (en `docs/capturas/`). `rival_con_dorsos.png`: placa oscura con
-    nombre en blanco («Gutinter12»), fichas en amarillo («496») y debajo una barra verde. Las cartas del
-    rival son dorsos azules con dibujo blanco, **medio tapados por la placa** (solo asoma la parte de
-    arriba): probable causa de que `in_hand` salga falso y de «no veo a ningún rival con cartas».
+  - El usuario manda capturas por partes (en `docs/capturas/`). Corrección del usuario: `rival_con_dorsos.png`
+    («Gutinter12», 496, dorsos azules medio tapados por la placa) es **su propia placa**, no la de un rival.
+    `rival_sin_cartas.png` es un rival («Gabipapik», 472): placa oscura, nombre en blanco, fichas en
+    amarillo, barra verde debajo y **ninguna carta encima**. Los dos tienen la barra verde, así que no
+    indica el turno. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
+    la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
+    la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
 
 ## Prioridades siguientes
 
