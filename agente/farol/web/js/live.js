@@ -414,7 +414,14 @@ export class Live {
       return [svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, class: b.kind }), label];
     }));
     const cards = p.seen.filter((b) => b.kind === 'carta' && b.text !== '??').length;
-    sight.textContent = cards ? `Puntuación interna de lectura: ${Math.round(p.confidence * 100)} %. No es un porcentaje de aciertos medido.` : 'No veo cartas boca arriba.';
+    // Leer bien las cartas no basta: si la mano no cuadra, la seguridad que se enseña baja con ella.
+    const read = Math.round(p.confidence * 100);
+    const hand = p.grasp == null ? null : Math.round(p.grasp * 100);
+    const parts = hand == null ? `lectura de la mesa ${read} %` : `lectura de la mesa ${read} %, mano ${hand} %`;
+    const why = hand != null && hand < 100 && p.grasp_why ? ` ${p.grasp_why}` : '';
+    sight.textContent = cards
+      ? `Seguridad: ${Math.min(read, hand ?? 100)} % (${parts}).${why} Es una puntuación interna, no un porcentaje de aciertos medido.`
+      : 'No veo cartas boca arriba.';
   }
 
   /** Un aviso sonoro corto, porque la persona estará mirando la app y no esta página. */

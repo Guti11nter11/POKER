@@ -34,6 +34,10 @@ PATIENCE = 2.0
 STEADY = 0.3
 #: Lo que se piensa cada jugada, en segundos.
 THINK = 2.0
+#: Duda del seguidor que no baja la seguridad (suponer que alguien se retiró cuesta 0,3), y cuánta más duda
+#: la deja en lo mínimo (0,1): con MAX_DOUBT, que es cuando ya no se aconseja, sale un 10 %.
+GRASP_FREE = 0.35
+GRASP_SPAN = MAX_DOUBT - GRASP_FREE
 #: Simulaciones que se añaden por tanda visual; las siguientes continúan el mismo acumulado.
 SAMPLES_PER_TICK = 1_000
 #: Tiempo de cálculo cooperativo antes de volver a capturar la mesa visual.
@@ -124,6 +128,9 @@ class Pilot:
             "analysis": None,
             "busy": False,
             "notes": [],
+            #: Lo bien que se entiende la mano (de 0 a 1; `None` sin mano) y, si no del todo, por qué.
+            "grasp": None,
+            "grasp_why": "",
         }
 
     # --- Órdenes desde fuera -----------------------------------------------------------------------
@@ -161,6 +168,7 @@ class Pilot:
         except BrainError as e:
             problem = f"no entiendo la mano ({e})"
         self._count_hand()
+        self._understood(problem)
         message = "Esperando tu turno." if self.follower.hand else "Esperando a que repartan."
         if not view.cards and not view.hole and not view.board:
             message = "No veo ninguna carta en la zona elegida."
@@ -171,6 +179,28 @@ class Pilot:
         busy = bool(analysis) and not settled(analysis)
         self._tell("esperando", message, notes=notes, situation=table, analysis=analysis, busy=busy)
         return 0.1 if busy else 0.35
+
+    def _understood(self, problem: str | None, doubt: float | None = None, cap: float = 0.3) -> None:
+        """Apunta lo bien que se entiende la mano, para que la seguridad que se enseña no engañe.
+
+        Leer bien las cartas no basta: si lo que se ve no cuadra con ninguna forma de jugar la mano, o hay que
+        forzar alguna cantidad, la seguridad baja aunque la lectura sea buena."""
+        if problem:
+            self.state["grasp"], self.state["grasp_why"] = cap, _sentence(problem)
+            return
+        if self.follower.hand is None:
+            self.state["grasp"], self.state["grasp_why"] = None, ""
+            return
+        doubt = self.follower.doubt if doubt is None else doubt
+        if doubt is None:
+            why = "Lo que veo no cuadra con ninguna forma de jugar la mano."
+            self.state["grasp"], self.state["grasp_why"] = cap, why
+        elif doubt <= GRASP_FREE:
+            self.state["grasp"], self.state["grasp_why"] = 1.0, ""
+        else:
+            grasp = max(0.1, 1 - (doubt - GRASP_FREE) / GRASP_SPAN)
+            self.state["grasp"] = round(grasp, 2)
+            self.state["grasp_why"] = "Alguna cantidad de la mesa no cuadra del todo."
 
     @staticmethod
     def _waiting(view: TableView, table: dict | None) -> str | None:
@@ -269,6 +299,7 @@ class Pilot:
                     situation = follower.update(view)
             except (Unsure, BrainError) as e:
                 return self._unsure(view, _sentence(str(e)), "seguidor")
+            self._understood(None, situation.doubt)
             if confirmed:
                 self._count_hand()
             if situation.doubt >= 1 and now - self._turn_since < PATIENCE:
@@ -357,6 +388,8 @@ class Pilot:
     def _unsure(self, view: TableView, why: str, kind: str = "seguidor") -> float:
         """No se ve claro: se dice y se sigue mirando. `kind` es el motivo, para contar turnos sin consejo."""
         self._why = kind
+        if kind != "lectura":
+            self._understood(why, cap=0.5 if kind == "seguidor" and why.startswith("Todavía") else 0.3)
         self._tell("duda", why, analysis=None, busy=False)
         return 0.3
 

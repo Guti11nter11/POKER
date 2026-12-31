@@ -120,6 +120,8 @@ class Follower:
         self._last_button: tuple[float, float] | str | None = None
         #: Si el bote que enseña la app ya cuenta las apuestas de la ronda. `None` = aún no se sabe.
         self._pot_has_bets: bool | None = None
+        #: Lo que costó explicar la última lectura (0 si encaja del todo); `None` si no se pudo explicar.
+        self.doubt: float | None = None
         #: Manos empezadas y manos terminadas.
         self.opened = 0
         self.hands_seen = 0
@@ -389,6 +391,7 @@ class Follower:
                     break
             if good and not compare:
                 break
+        self.doubt = None if best is None else round(best[1], 2)
         if best is None:
             if view.my_turn:
                 raise Unsure(error)

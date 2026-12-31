@@ -264,3 +264,19 @@ def test_says_whose_turn_it_is(brain, tmp_path):
             app.bot_acts()
         source.advance()
     assert seen == {"fuera", "turno"}
+
+
+def test_confidence_drops_when_the_hand_does_not_add_up(brain, tmp_path):
+    """La seguridad que se enseña no se queda en el 98 % de la lectura si la mano no se entiende."""
+    pilot, source, told, _ = make(brain, tmp_path)
+    for seat in source.view.seats:
+        seat.in_hand = False  # como cuando no se ven las cartas de nadie
+    pilot.tick()
+    assert told[-1]["phase"] == "duda" and told[-1]["confidence"] == 0.98
+    assert told[-1]["grasp"] == 0.3 and told[-1]["grasp_why"] == "Es tu turno pero no veo a ningún rival con cartas."
+    source.refresh()
+    for _ in range(10):
+        pilot.tick()
+        if told[-1]["phase"] == "consejo":
+            break
+    assert told[-1]["phase"] == "consejo" and told[-1]["grasp"] == 1.0 and told[-1]["grasp_why"] == ""
