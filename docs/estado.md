@@ -228,8 +228,12 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     amarillo, barra verde debajo y **ninguna carta encima**. Corrección del usuario: **la barra verde
     debajo de la placa sale solo en quien tiene el turno** (las dos capturas son de momentos distintos).
     `rival_allin.png`: «David63P» con fichas «0» (all-in), sin barra verde, una pila de fichas de colores
-    con «456» a su izquierda (su apuesta) y un círculo naranja con «33» entre la pila y la placa
-    (pendiente: qué es). Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
+    con «456» a su izquierda (su apuesta) y un círculo naranja con «33» entre la pila y la placa.
+    `mi_placa_turno.png`: su placa («Gutinter12», 436) con sus cartas boca arriba encima (K♥ 10♠, medio
+    tapadas), barra verde (su turno) y un círculo naranja con «14» en la esquina de arriba a la derecha.
+    **El círculo naranja con número hay que ignorarlo siempre** (el usuario no sabe qué es; cada jugador
+    tiene uno y cambia durante la partida). Puede que se lea como apuesta o fichas: posible causa del «16»
+    en vez de «2». Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
 
