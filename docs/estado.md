@@ -233,7 +233,9 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     tapadas), barra verde (su turno) y un círculo naranja con «14» en la esquina de arriba a la derecha.
     **El círculo naranja con número hay que ignorarlo siempre** (el usuario no sabe qué es; cada jugador
     tiene uno y cambia durante la partida). Puede que se lea como apuesta o fichas: posible causa del «16»
-    en vez de «2». Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
+    en vez de «2».
+    `rival_retirado.png` (así queda quien se retira): encima de la placa se ve **su avatar entero** (un
+    dibujo en un círculo), fichas «1.184» (punto de miles) y su círculo naranja («50»). Sin barra verde. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
 
