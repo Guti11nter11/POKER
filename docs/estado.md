@@ -225,8 +225,11 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   - El usuario manda capturas por partes (en `docs/capturas/`). Corrección del usuario: `rival_con_dorsos.png`
     («Gutinter12», 496, dorsos azules medio tapados por la placa) es **su propia placa**, no la de un rival.
     `rival_sin_cartas.png` es un rival («Gabipapik», 472): placa oscura, nombre en blanco, fichas en
-    amarillo, barra verde debajo y **ninguna carta encima**. Los dos tienen la barra verde, así que no
-    indica el turno. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
+    amarillo, barra verde debajo y **ninguna carta encima**. Corrección del usuario: **la barra verde
+    debajo de la placa sale solo en quien tiene el turno** (las dos capturas son de momentos distintos).
+    `rival_allin.png`: «David63P» con fichas «0» (all-in), sin barra verde, una pila de fichas de colores
+    con «456» a su izquierda (su apuesta) y un círculo naranja con «33» entre la pila y la placa
+    (pendiente: qué es). Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
 
