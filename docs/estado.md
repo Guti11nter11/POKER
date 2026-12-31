@@ -174,8 +174,25 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     en el PC del usuario la lectura completa tardaba 1,15 s). 202 pruebas.
   - Sin capturas reales no se ha podido ver por qué salió «16» en vez de «2». Si se repite con esta versión,
     lo que más ayuda es `INICIAR.bat --leer captura.png` de ese momento.
-- **Siguiente:** que el usuario borre los tiempos (`--tiempos borrar`), juegue unos 15 minutos con «Medir
-  tiempos» y pase el resumen. Después: paso 5 (candado del historial), 6 y 8–9.
+- **Tercera medición (31-dic, otro PC del usuario, 10 min, con esta versión):** la mesa NO llegó a
+  calibrarse («Falta ver: el nombre o las fichas del rival 5»), así que los pasos 3 y 4 no se activaron:
+  1067 lecturas completas (167 ms de media: 77 cartas + 85 textos en toda la imagen), 105 por minuto,
+  0 evitadas. Consejo provisional a los 3,9 s de media (mediana 2,5 s). De 31 turnos, 22 sin consejo
+  confirmado: 14 «no se entendía la mano», 7 «no cuadra», 1 dudas. Llamada al motor 19 ms.
+  - Capturas del usuario: la mesa tiene un recuadro negro arriba a la izquierda (puede tapar un asiento);
+    el repartidor es un disco amarillo con «D» junto a las cartas; las apuestas son «☀ 2» (ficha pequeña) o
+    una pila de fichas con «4 c» / «2 c»; el bote «Bote 12»; las fichas de los rivales salen en amarillo
+    («2», «31», «3,47 €») o, en la placa blanca del jugador que tiene el turno, en negro («61,49»); el nombre
+    puede salir cortado («epperedmuky»). Tus fichas: «Tú 73».
+  - El usuario dice ahora que hay céntimos y euros mezclados («así lo diseñó mi amigo»). Si las apuestas y el
+    bote van en céntimos y las fichas en euros, el seguidor lo mezcla todo: probable causa de «no se
+    entendía la mano» y «no cuadra». Pregunta hecha al usuario: qué unidad es cada número.
+  - También dice que en una resubida tardó mucho en darse cuenta y que «el capital» (fichas) a veces falla.
+- **Siguiente pieza (POKER 3):** 1) que la calibración no se quede atascada en un rival sin nombre o
+  fichas (un asiento que nunca se ve entero no debe impedir confirmar; ver `Profile.missing` y
+  `_same_seat`, que no empareja asientos sin nombre ni fichas); 2) unidades: pasar todo a la misma
+  (céntimos «c», euros «€» o con coma) según la respuesta del usuario; 3) volver a medir. Después: paso 5
+  (candado del historial), 6 y 8–9.
 
 ## Prioridades siguientes
 
