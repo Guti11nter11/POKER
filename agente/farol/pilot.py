@@ -175,7 +175,12 @@ class Pilot:
         """Mientras juegan los demás: cómo va la mano y qué pueden llevar."""
         if table is None or table["view"]["over"] or table["view"]["players"][0]["folded"]:
             return None
-        return self._simulate(table["hand"])
+        try:
+            return self._simulate(table["hand"])
+        except BrainError:
+            # Una mano mal reconstruida (por ejemplo, «flop» sin cartas comunes) no debe parar el piloto:
+            # se deja de pensar en turno ajeno y en el tuyo se avisa como siempre.
+            return None
 
     def _simulate(self, hand: dict, raises: list[float] | None = None) -> dict:
         """Una tanda de simulaciones, que se suma a las anteriores si la situación es la misma."""

@@ -207,3 +207,18 @@ def test_first_reading_gives_a_provisional_advice(brain, tmp_path):
     for _ in range(5):
         pilot.tick()
     assert told[-1]["phase"] == "consejo"
+
+
+def test_an_engine_error_while_pondering_does_not_stop_the_pilot():
+    from farol.brain import BrainError
+    from farol.pilot import Pilot
+
+    class Broken:
+        def think(self, *a, **k):
+            raise BrainError("faltan cartas comunes: hay 0 y hacen falta 3")
+
+    pilot = Pilot.__new__(Pilot)
+    pilot.brain = Broken()
+    pilot.options = type("O", (), {"style": {}})()
+    table = {"view": {"over": False, "players": [{"folded": False}]}, "hand": {}}
+    assert pilot._ponder(table) is None

@@ -246,6 +246,14 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
       paso, para saber de quién es el turno y no esperar a adivinarlo.
     - El número de 1–2 cifras del círculo naranja (y el «0» amarillo del mismo tipo) se quita de los textos
       antes de leer fichas o apuestas.
+  - Cierre de golpe (piloto): `BrainError: faltan cartas comunes: hay 0 y hacen falta 3` al pensar en
+    turno ajeno (`Pilot._ponder`). Arreglado: ahora devuelve `None` y sigue (1 prueba, 215 en total). La
+    causa de fondo (el seguidor cree que es el flop sin ver cartas comunes) sigue sin mirar.
+  - `rival_no_visto.png` («josemanue71», 216, cartas boca abajo, círculo «0» a la izquierda): el texto se
+    lee bien, pero Farol «no sabe que existe». Con la mesa confirmada solo se leen los asientos aprendidos:
+    un jugador que se sienta después de calibrar (o un asiento quitado por `PATIENCE`) no se ve nunca.
+    Al usuario se le dijo que pulse «Volver a calibrar» con la mesa llena. **Para POKER 4:** buscar placas
+    nuevas en toda la imagen como mucho una vez por mano, fuera de tu turno, y añadirlas al perfil.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
