@@ -222,6 +222,10 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     apuesta o fichas que cambian, tratarlo como que sigue en la mano en vez de parar; 2) que la confianza
     que se enseña baje cuando el seguidor duda o no ve rivales; 3) volver a medir. Pedir al usuario una
     captura entera de ese momento y `INICIAR.bat --leer captura.png`.
+  - El usuario manda capturas por partes (en `docs/capturas/`). `rival_con_dorsos.png`: placa oscura con
+    nombre en blanco («Gutinter12»), fichas en amarillo («496») y debajo una barra verde. Las cartas del
+    rival son dorsos azules con dibujo blanco, **medio tapados por la placa** (solo asoma la parte de
+    arriba): probable causa de que `in_hand` salga falso y de «no veo a ningún rival con cartas».
 
 ## Prioridades siguientes
 
