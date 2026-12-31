@@ -284,6 +284,23 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
       apunta (`newseat.N.name/stack` → `Service.improve_profile`).
     - Sin perfil, un rival con fichas 0 y sin cartas vistas ya no se descarta si encima tiene cartas boca
       abajo (all-in).
+  - **Carpeta de Farol del usuario** (`C:\Users\Usuario\AppData\Roaming\Farol`, acceso de solo lectura
+    concedido en POKER 3 con `device_request_folder_access`): **no había mesa.json**. ajustes.json: captura de
+    pantalla, región [0.528, 0.214, 0.472, 0.613], puntos. tiempos.jsonl por minuto: lectura regional
+    (mesa confirmada) 11:02–11:10 y 11:40–11:43; el resto, lectura global. El usuario pulsaba «Volver a
+    calibrar» (se lo aconsejamos), que borra mesa.json, y no volvía a pulsar «Está bien». Con mesa
+    confirmada: 7 turnos, 4 sin consejo; sin ella: 18 turnos, 16 sin consejo. En ambos casos el motivo
+    principal sigue siendo «no se entendía la mano».
+  - **Hecho:** la mesa se guarda sola cuando lleva `SETTLE` (10) lecturas buenas lista
+    (`Calibrator.settled` → `Service._learn`). Textos de la página: ya no hace falta volver a calibrar.
+  - Capturas nuevas: `cartas_fantasma_3.png` (6♣ fantasma sobre el borde verde, con lectura global: falso
+    positivo de `cards.scan`), `rival_allin_apuesta.png` (Hsr14, fichas 0, cartas boca abajo, apuesta 296
+    en fichas a su derecha), `farol_una_carta.png` («Solo veo una de tus cartas» con 10♥ 2♥ a la vista),
+    `asiento_vacio.png` (hueco de quien se elimina: círculo oscuro con una silla verde; sin nombre, así que
+    ya no cuenta como jugador). El usuario dice que no ve bien las apuestas.
+  - **Para seguir:** el botón «Guardar captura» de la página guarda la imagen entera que ve Farol en
+    `%APPDATA%\Farol\capturas\`, que se puede leer con `device_stage_files`. Pedir al usuario que lo pulse
+    cuando haya errores y probar el lector con esas imágenes (cartas fantasma, apuestas, una sola carta).
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

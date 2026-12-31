@@ -30,6 +30,8 @@ COLORS = {
 
 # Lecturas buenas tras las que se acepta la mesa aunque algún rival no se haya visto entero.
 PATIENCE = 20
+# Lecturas buenas seguidas, ya lista, tras las que la mesa se guarda sola.
+SETTLE = 10
 
 
 class Calibrator:
@@ -46,6 +48,7 @@ class Calibrator:
             self.size: tuple[int, int] | None = None
             self.picture: np.ndarray | None = None
             self._best = -1
+            self._ready_since: int | None = None
 
     def offer(self, img: np.ndarray, view: TableView) -> bool:
         """Aprende de una lectura si es buena. Devuelve si ha cambiado lo que falta."""
@@ -56,6 +59,7 @@ class Calibrator:
             if self.size != (width, height):
                 # La zona de la mesa ha cambiado de tamaño: lo aprendido ya no vale.
                 self.draft, self.reads, self.picture, self._best = Profile(), 0, None, -1
+                self._ready_since = None
                 self.size = (width, height)
             before = self.draft.missing()
             self.draft.merge(Profile.from_view(view, (width, height), img if view.my_turn else None))
@@ -64,7 +68,15 @@ class Calibrator:
             score = len(view.board) + 3 * view.my_turn + len(view.seats)
             if score > self._best:
                 self.picture, self._best = img, score
-            return self.draft.missing() != before
+            changed = self.draft.missing() != before
+            if changed or not self.ready:
+                self._ready_since = self.reads if self.ready else None
+            return changed
+
+    @property
+    def settled(self) -> bool:
+        """Lista desde hace `SETTLE` lecturas buenas sin que cambie lo que falta: se puede guardar sola."""
+        return self._ready_since is not None and self.reads - self._ready_since >= SETTLE
 
     @property
     def ready(self) -> bool:

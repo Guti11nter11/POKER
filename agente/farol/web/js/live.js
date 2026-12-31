@@ -384,10 +384,10 @@ export class Live {
     const legend = el('p', { class: 'comentario' }, 'Verde: cartas. Amarillo: textos (bote, nombres, fichas y apuestas). Azul: botones. Morado: repartidor. Rojo: zonas que no mira.');
     const title = el('h3', {}, 'Calibración de la mesa');
     if (c.confirmed) {
-      paper.replaceChildren(title, el('p', {}, 'Mesa calibrada: Farol mira solo las zonas aprendidas.'),
+      paper.replaceChildren(title, el('p', {}, 'Mesa aprendida y guardada: Farol mira solo esas zonas y añade solo a quien se siente. No hace falta volver a calibrar.'),
         el('div', { class: 'pie' }, button('Volver a calibrar', 'calibrar_otra')));
     } else if (c.ready) {
-      paper.replaceChildren(title, el('p', {}, 'Farol ya sabe dónde está cada cosa. Mira si las cajas caen en su sitio:'), picture(), legend,
+      paper.replaceChildren(title, el('p', {}, 'Farol ya sabe dónde está cada cosa y en unos segundos lo guardará solo. Si quieres, mira si las cajas caen en su sitio:'), picture(), legend,
         el('div', { class: 'pie' }, button('Volver a aprender', 'calibrar_otra'), button('Está bien', 'calibrar_ok', true)));
     } else {
       const missing = c.missing.length ? `Falta ver: ${c.missing.join(', ')}.` : 'Esperando una mano en la que se vea bien la mesa.';

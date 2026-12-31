@@ -288,6 +288,13 @@ class Service:
     def _learn(self, img: np.ndarray, view: Any) -> None:
         if self.calibrator.offer(img, view):
             self._calibration_changed()
+        if not self.profile.confirmed and self.calibrator.settled:
+            # Ya sabe dónde está todo desde hace un rato: se guarda solo, sin esperar a «Está bien».
+            # Si las cajas no caen en su sitio, «Volver a calibrar» lo olvida y vuelve a aprender.
+            try:
+                self.confirm_calibration()
+            except SourceError:
+                pass
 
     def _calibration_changed(self) -> None:
         self.notify({"type": "calibracion", "calibration": self.calibrator.state(self.profile)})

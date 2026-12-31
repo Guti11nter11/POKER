@@ -141,3 +141,17 @@ def test_a_newcomer_is_added_to_the_profile(tmp_path):
     service.improve_profile({"newseat.0.name": (0.45, 0.02, 0.1, 0.03), "newseat.0.stack": (0.45, 0.05, 0.1, 0.03)})
     assert len(service.profile.seats) == before + 1
     assert Profile.load(tmp_path / "mesa.json").seats[-1].name == (0.45, 0.02, 0.1, 0.03)
+
+
+def test_the_table_is_saved_by_itself_once_settled(tmp_path, monkeypatch):
+    import farol.calibration as calibration
+
+    monkeypatch.setattr(calibration, "SETTLE", 2)
+    service = Service(folder=tmp_path)
+    table = standard_table()
+    view = _read(table)
+    service._learn(table.img, view)
+    assert not service.profile.confirmed
+    service._learn(table.img, view)
+    service._learn(table.img, view)
+    assert service.profile.confirmed and (tmp_path / "mesa.json").exists()
