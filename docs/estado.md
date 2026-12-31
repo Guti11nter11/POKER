@@ -209,6 +209,19 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     no se haya visto entero; los asientos sin nombre ni fichas se quitan del perfil. La lectura regional
     usa `missing(every_seat=False)`. Botón «Empezar de cero» mientras aprende. 208 pruebas.
   - Siguiente: el usuario vuelve a medir (en puntos primero). Después, paso 5, 6 y 8–9.
+- **Cuarta medición (31-dic, 35 min, versión POKER 3, en puntos):** 48 turnos, 33 sin consejo confirmado:
+  23 «no se entendía la mano», 8 «no cuadra», 1 dudas, 1 lectura insegura. Consejo provisional mediana
+  2,4 s (p90 5,5 s). Aún 1248 búsquedas de cartas en toda la imagen (81 ms): parte del tiempo sin mesa
+  calibrada o sin lectura regional. 2146 lecturas de región, 12 capturas por minuto evitadas.
+  - El usuario: «muchas veces no sabe a quién le toca o se vuelve un poco loco». Captura: «Es tu turno pero
+    no veo a ningún rival con cartas» (follower.py:334, `Unsure`) con sus cartas J♣ 6♣, «Tú 256» y una
+    apuesta «☀ 12» arriba. La confianza que enseña la página sale casi siempre 99 %: solo mide cartas
+    propias, comunes y botones, no si se ven las cartas de los rivales ni el seguidor. Engaña al usuario.
+  - **Siguiente pieza (POKER 4):** 1) por qué no se ven las cartas de los rivales (`in_hand`): mirar
+    `_guess_cards`/`_said_out` en table.py y si en esta app los rivales enseñan dorsos; si un rival tiene
+    apuesta o fichas que cambian, tratarlo como que sigue en la mano en vez de parar; 2) que la confianza
+    que se enseña baje cuando el seguidor duda o no ve rivales; 3) volver a medir. Pedir al usuario una
+    captura entera de ese momento y `INICIAR.bat --leer captura.png`.
 
 ## Prioridades siguientes
 
