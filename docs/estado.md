@@ -259,6 +259,15 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     arriba donde no hay nada (carta mal leída, o zona de cartas mal aprendida para un asiento con
     `_guess_cards`). Pendiente: saber junto a qué asiento está; exigir más seguridad a una carta que cae
     fuera de las zonas de mano, mesa y asientos.
+  - `farol_mesa_inventada.png` (la mesa que dibuja Farol, no la app): 5 rivales. josemanue7 228 y
+    Damianaves 320 (repartidor) parecen reales; **«CASINO» All-in con apuesta 20, «Rival 3» 266 y «Rival 4»
+    266 son inventados** según el usuario. Hipótesis: «CASINO» es un rótulo de la app leído como nombre (y
+    «All-in» por fichas 0, quizá el círculo antes del filtro); Rival 3 y 4 sin nombre y con las mismas
+    fichas = dos asientos del perfil que leen la misma placa (asientos duplicados al juntar lecturas en
+    `Profile.merge`) o asientos aprendidos sobre zonas vacías. Pedido al usuario: recalibrar con la mesa
+    llena y una captura entera de la app. **Para POKER 4:** no aceptar dos asientos cuyas zonas de fichas
+    se solapen; no aceptar como nombre palabras del rótulo de la app; un asiento sin nombre que nunca
+    cambia ni tiene cartas, fuera.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
