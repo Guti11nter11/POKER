@@ -342,6 +342,19 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     todo bien salvo el círculo «50» de JOSEMONFOR leído como apuesta (naranja 0,25 en este tema). Umbral
     del círculo: 0,22 para 2–3 cifras y 0,27 para un «0» solo (las fichas de un all-in en amarillo dan
     0,20). Las fichas nunca pasan de 0,14. 228 pruebas.
+  - Más capturas del torneo (`tema2_recompra`, `tema2_allin_ganado`, `tema2_flop_*`): recompra entre manos
+    («Esperando a que los jugadores realicen la recompra», un jugador a 0 con avatar y barra), tu all-in
+    ganado (tus fichas 0, insignia «100%»), jugador nuevo (to_die4), «DESCONECTADO» encima de un avatar,
+    flop con la casilla «○ PASAR/RETIRARSE» y tu turno con «MÍN. 33% 50% 66% MÁX.» y «APOSTAR 200».
+    Arreglado (232 pruebas, todas las capturas del torneo y de la partida rápida son pruebas):
+    - Con 0 fichas solo sigue en la mano quien tiene apuesta delante o cartas (no quien espera recompra).
+    - **Dorsos sin mirar el color:** cuando el detector ve las cartas de un rival encima de su placa, se
+      guarda una miniatura de esa zona (`TableReader.back_looks`); después, una placa con algo casi igual
+      encima (< 0,07) sigue en la mano y una muy distinta (> 0,2, su avatar) está fuera. Dorsos claros del
+      tema espacial: como antes, pero «fuera» por falta de claro solo si en esa mesa ya se vieron dorsos
+      claros (`light_backs`). Medido: dorso–dorso 0,02–0,06; dorso–avatar 0,26–0,33; avatar–avatar 0,06–0,12
+      (por eso no vale comparar placas entre sí).
+    - Apuesta de una cifra: hace falta leerla con seguridad > 0,8 (un «9» del dibujo de tu avatar, 0,31).
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

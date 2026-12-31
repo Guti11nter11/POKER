@@ -229,6 +229,18 @@ def _orange(px: np.ndarray) -> np.ndarray:
     return (px[..., 0] > 150) & (px[..., 1] > 90) & (px[..., 2] < 90) & (px[..., 0] - px[..., 2] > 100)
 
 
+def _thumb(img: np.ndarray, box: Box) -> np.ndarray | None:
+    """Miniatura de lo que hay encima de una placa (la parte central), para comparar con el dorso."""
+    from PIL import Image
+
+    h, w = img.shape[:2]
+    x0, x1 = box.x + box.w // 6, box.x + box.w - box.w // 6
+    y0, y1 = box.y, box.y + round(0.8 * box.h)
+    if x0 < 0 or y0 < 0 or x1 > w or y1 > h or x1 - x0 < 6 or y1 - y0 < 6:
+        return None
+    return np.asarray(Image.fromarray(img[y0:y1, x0:x1]).resize((12, 10), Image.BILINEAR), np.float32) / 255
+
+
 def _has_bar(img: np.ndarray, box: Box) -> bool:
     """Barra del tiempo de quien tiene el turno: una tira de color vivo (verde, amarillo, naranja: el que
     sea) sobre un carril negro, de lado a lado bajo la placa. Vale aunque la barra esté casi gastada."""
@@ -355,6 +367,10 @@ class TableReader:
         #: la mano siguiente, así que se busca en toda la imagen como mucho dos veces por mano. Guarda las
         #: cartas propias, dónde estaba y cuántas veces se ha buscado.
         self.dealer_seen: tuple[tuple[str, ...], Box | None, int] | None = None
+        #: Cómo es el dorso de las cartas en esta mesa (miniaturas), aprendido cuando el detector lo ve.
+        self.back_looks: list[np.ndarray] = []
+        #: En esta mesa los dorsos son claros: sin claro encima de una placa, se ve un avatar.
+        self.light_backs = False
         #: Mano (cartas propias) en la que ya se buscaron jugadores nuevos en toda la imagen.
         self.plates_seen: tuple[str, ...] | None = None
 
@@ -1126,14 +1142,28 @@ class _Table:
         b = seat.box
         if b.w <= 0 or b.h <= 0 or seat.box is seat.regions.get("cards"):
             return
-        if seat.stack == 0 or seat.bet > 0:
-            seat.in_hand = True  # all-in o con una apuesta delante: sigue en la mano aunque no se vean cartas
-        backs = _share(self.img, Box(b.x, round(b.y - 1.3 * b.h), b.w, round(1.05 * b.h)), _light)
-        if backs is not None and backs > 0.3:
+        if seat.bet > 0:
+            # Con una apuesta delante sigue en la mano aunque no se vean cartas (all-in incluido). Con 0 fichas
+            # y nada delante puede estar esperando a recomprar: eso lo dicen sus cartas o su avatar.
+            seat.in_hand = True
+        above = Box(b.x, round(b.y - 1.3 * b.h), b.w, round(1.05 * b.h))
+        light = _share(self.img, above, _light)
+        if light is not None and light > 0.3:
+            self.reader.light_backs = True
+        thumb = _thumb(self.img, above)
+        looks = self.reader.back_looks
+        like = min((float(np.abs(thumb - t).mean()) for t in looks), default=None) if thumb is not None else None
+        cards = seat.regions.get("cards")
+        if seat.in_hand and cards and _covered(cards, above) > 0.5 and thumb is not None and (like is None or like > 0.04):
+            # El detector ha visto sus cartas: así es el dorso en esta mesa (sea del color que sea).
+            looks.append(thumb)
+            del looks[:-6]
+        if (light is not None and light > 0.3) or (like is not None and like < 0.07):
             seat.in_hand = True
         elif seat.in_hand:
             pass
-        elif backs is not None and backs < 0.08 and seat.in_hand is None:
+        elif (like is not None and like > 0.2) or (light is not None and light < 0.08 and self.reader.light_backs):
+            # Encima de la placa no hay un dorso: se ve su avatar (se ha retirado o espera a recomprar).
             seat.in_hand = False
         seat.acting = _has_bar(self.img, Box(round(b.x - 0.2 * b.w), b.y + b.h, round(1.4 * b.w), round(0.8 * b.h)))
 
@@ -1245,6 +1275,8 @@ class _Table:
             value = pure_amount(t.text)
             if value is None or value <= 0 or (mine and not 0.5 < t.box.h / mine.stack.box.h < 2):
                 continue
+            if t.score < (0.45 if len(t.text.strip()) > 1 else 0.8):
+                continue  # un trozo de un dibujo (un avatar) se lee a veces como una cifra, pero con dudas
             i = self._nearest(t.box, areas, hero, 0.10 * self.size[0])
             # Lo apostado se pone hacia el centro; lo que queda más afuera es otra cosa (la casilla de apostar).
             if i is None or not self._inwards(t.box, areas[i] if i >= 0 else hero):

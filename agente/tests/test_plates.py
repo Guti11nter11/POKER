@@ -82,3 +82,34 @@ def test_tournament_end_of_hand(reader):
     assert [s.name for s in view.seats if s.in_hand] == ["ercasi14"]
     assert all(s.bet == 0 for s in view.seats)  # el círculo «50» de JOSEMONFOR no es una apuesta
     assert [s.name for s in view.seats if s.dealer] == ["ivanadrian82"]
+
+
+
+def test_waiting_for_a_rebuy(reader):
+    """Entre manos, «Esperando a que los jugadores realicen la recompra»: ivanadrian82 con 0 y su avatar."""
+    view = reader.interpret(np.asarray(Image.open(HERE / "tema2_recompra.png").convert("RGB")))
+    assert not view.my_turn and view.hole == [] and view.board == []
+    # Con 0 fichas y su avatar a la vista no juega: o no sale, o sale fuera de la mano.
+    assert not any("adrian" in s.name and s.in_hand for s in view.seats)
+    assert len(view.seats) >= 4
+
+
+def test_my_all_in_won(reader):
+    view = reader.interpret(np.asarray(Image.open(HERE / "tema2_allin_ganado.png").convert("RGB")))
+    assert view.hole == ["Jh", "Js"] and view.board == ["3d", "6d", "4d", "2s", "Jd"]
+    assert view.pot == 3134 and view.hero_stack == 0 and view.hero_bet == 0
+    assert [s.name for s in view.seats if s.in_hand] == [next(s.name for s in view.seats if "JOSE" in s.name)]
+    assert any(s.name == "to_die4" and s.stack == 3000 for s in view.seats)
+
+
+@pytest.mark.parametrize("name, turn", [("tema2_flop_turno_rival", False), ("tema2_flop_mi_turno", True)])
+def test_tournament_flop(reader, name, turn):
+    """Flop en el torneo: «Desconectado» encima de un avatar, casilla «○ Pasar/Retirarse» si no te toca."""
+    view = reader.interpret(np.asarray(Image.open(HERE / f"{name}.png").convert("RGB")))
+    assert view.hole == ["9c", "4h"] and view.board == ["Js", "Ac", "4s"] and view.pot == 920
+    assert view.my_turn is turn and view.hero_stack == 2894
+    assert view.hero_bet == 0  # el «9» que sale del dibujo de tu avatar no es una apuesta
+    assert sorted(s.name[:4] for s in view.seats if s.in_hand) == ["Dav2", "erca", "to_d"]
+    assert [s.name for s in view.seats if s.acting] == (["to_die4"] if not turn else [])
+    if turn:
+        assert view.buttons["bet"].amount == 200 and view.to_call == 0
