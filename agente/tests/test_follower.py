@@ -199,3 +199,29 @@ def test_a_card_seen_twice_is_doubtful():
 
     with _pytest.raises(Unsure):
         Follower(None, None).update(TableView(hole=["As", "Kd"], board=["As", "7c", "2h"]))
+
+
+@pytest.mark.parametrize("players", [3, 6, 9])
+def test_follows_with_the_turn_bar_without_being_told(brain, follower, players):
+    """Como al jugar de verdad: nadie le cuenta al seguidor qué hiciste; lo saca de la mesa y de la barra.
+
+    Al retirarte desaparecen tus cartas: si la barra está ya en otro, es que te has ido."""
+    app = FakeApp(brain, players, seed=players + 10)
+    rng = random.Random(3)
+    checked = gone = 0
+    for _ in range(15):
+        app.new_hand()
+        while not app.state["over"]:
+            if app.state["to_act"] == 0:
+                check(follower.update(app.view()), app)
+                checked += 1
+                app.apply(hero_policy(rng, app.state))
+            else:
+                app.bot_acts()
+            if app.state["over"]:
+                break
+            follower.update(app.view())
+            if app.state["players"][0]["folded"]:
+                assert brain.view(follower.hand)["players"][0]["folded"]
+                gone += 1
+    assert checked > 8 and gone > 3

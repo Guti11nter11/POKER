@@ -166,10 +166,21 @@ class Pilot:
             message = "No veo ninguna carta en la zona elegida."
         notes = [_sentence(problem)] if problem else []
         table = self._table()
+        message = self._waiting(view, table) or message
         analysis = None if problem else self._ponder(table)
         busy = bool(analysis) and not settled(analysis)
         self._tell("esperando", message, notes=notes, situation=table, analysis=analysis, busy=busy)
         return 0.1 if busy else 0.35
+
+    @staticmethod
+    def _waiting(view: TableView, table: dict | None) -> str | None:
+        """Qué decir mientras juegan los demás: si te has retirado, o a quién le toca según su barra."""
+        if table is None or table["view"]["over"]:
+            return None
+        if table["view"]["players"][0]["folded"]:
+            return "Te has retirado. Esperando la mano siguiente."
+        who = [s.name for s in view.seats if s.acting and s.name]
+        return f"Le toca a {who[0]}. Esperando tu turno." if len(who) == 1 else None
 
     def _ponder(self, table: dict | None) -> dict | None:
         """Mientras juegan los demás: cómo va la mano y qué pueden llevar."""

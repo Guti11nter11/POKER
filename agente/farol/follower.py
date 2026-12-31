@@ -318,10 +318,13 @@ class Follower:
         self._notice_dealer(view, seats)
         state = self.brain.view(self.hand)["players"]
         folded = [p["folded"] for p in state]
-        if len(view.hole) != 2 and not view.my_turn and not folded[0]:
+        turn = self._turn(view, seats)
+        lost = len(view.hole) != 2 and not view.my_turn and not folded[0]
+        if lost and turn is None:
             # Las cartas propias desaparecen un momento en las animaciones y al acabar la mano.
             return None
-        in_hand: list[bool | None] = [view.my_turn or not folded[0]]
+        # Sin tus cartas y con el turno en otro, puede que te hayas retirado: lo decide lo que se ve.
+        in_hand: list[bool | None] = [None if lost else view.my_turn or not folded[0]]
         bets, stacks = [view.hero_bet], [view.hero_stack]
         for i, seat in enumerate(seats[1:], 1):
             if seat and seat.name and self.players[i].name.startswith("Rival "):
@@ -333,37 +336,58 @@ class Follower:
             if self.players[i].guessed and stacks[i] is not None:
                 spent = self.players[i].stack - state[i]["stack"] - state[i]["bet"]
                 self._set_stack(i, stacks[i] + spent + max(bets[i], state[i]["bet"]))
+        if turn is not None:
+            if in_hand[turn] is False:
+                turn = None  # la barra se queda un momento debajo de quien acaba de retirarse
+            else:
+                in_hand[turn] = True  # quien tiene el turno sigue en la mano aunque no se le vean las cartas
         if not any(x is not False for x in in_hand[1:]):
             if view.my_turn:
                 raise Unsure("es tu turno pero no veo a ningún rival con cartas")
             return None
 
+        # Con un solo jugador con cartas la mano ha acabado: el rótulo del bote se queda un rato con lo de antes
+        # mientras se reparte el premio, y las fichas del ganador ya lo incluyen. No sirven para reconstruirla.
+        over = sum(x is True for x in in_hand) == 1 and None not in in_hand
+        if over:
+            # Solo cuenta quién queda: las apuestas ya son del ganador y no dicen nada de cómo se jugó.
+            bets, stacks = [p["bet"] for p in state], [None] * len(stacks)
         seen = {
             "in_hand": in_hand,
             "board": view.board,
             "bets": bets,
             "stacks": stacks,
-            "pot": self._total_pot(view, bets),
-            "to_act": 0 if view.my_turn else None,
+            "pot": None if over else self._total_pot(view, bets),
+            "to_act": 0 if view.my_turn else turn,
             "to_call": view.to_call if view.my_turn else None,
         }
+        # La barra del turno ayuda mucho, pero justo después de jugar puede seguir debajo del anterior: si con
+        # ella no cuadra, se prueba sin ella. Cuesta más que suponer que alguien se ha retirado (0,3), porque
+        # la barra es una prueba clara: solo se deja de lado cuando con ella no hay manera de explicar la mesa.
+        tries = [(seen, 0.0)] if turn is None else [(seen, 0.0), ({**seen, "to_act": None}, 0.5)]
         # Al empezar se comparan todas las ciegas posibles: gana la explicación más sencilla.
         compare = len(self._stakes) > 1 and not self.hand["actions"]
         best: tuple[float, float, dict, dict, str] | None = None
         error = ""
+        good = False
         for base, extra, note in self._starting_points():
-            try:
-                found = self.brain.call("catch_up", hand=base, **seen)
-                after = self.brain.view(found["hand"])
-            except BrainError as e:
-                error = error or str(e)
-                continue
-            doubt = extra + found["doubt"] + 4 * self._pot_error(after, view, bets)
-            raises = sum(a[0] == "r" for a in found["hand"]["actions"])
-            cost = doubt + 0.3 * raises
-            if best is None or cost < best[0]:
-                best = (cost, doubt, found["hand"], after, note)
-            if doubt < 0.4 and not compare:
+            for snap, ignored in tries:
+                try:
+                    found = self.brain.call("catch_up", hand=base, **snap)
+                    after = self.brain.view(found["hand"])
+                except BrainError as e:
+                    error = error or str(e)
+                    continue
+                pot_error = 0.0 if over else self._pot_error(after, view, bets)
+                doubt = extra + ignored + found["doubt"] + 4 * pot_error
+                raises = sum(a[0] == "r" for a in found["hand"]["actions"])
+                cost = doubt + 0.3 * raises
+                if best is None or cost < best[0]:
+                    best = (cost, doubt, found["hand"], after, note)
+                if doubt < 0.4:
+                    good = True
+                    break
+            if good and not compare:
                 break
         if best is None:
             if view.my_turn:
@@ -375,7 +399,8 @@ class Follower:
         if not self._rough:
             self.blinds = self.hand["sb"], self.hand["bb"]
         self._last_button = self.players[dealer].center or "héroe"
-        self._learn_pot_style(after, view, bets)
+        if not over:
+            self._learn_pot_style(after, view, bets)
         if not view.my_turn:
             return None
         notes = [note] if note else []
@@ -387,6 +412,14 @@ class Follower:
                 "Puedes escribirlas en los ajustes."
             )
         return Situation(self._with_profiles(self.hand), after, round(doubt, 2), notes)
+
+    @staticmethod
+    def _turn(view: TableView, seats: list[Seat | None]) -> int | None:
+        """El rival con la barra del turno debajo, si es uno solo y no te toca a ti."""
+        if view.my_turn:
+            return None
+        acting = [i for i, s in enumerate(seats) if s and s.acting]
+        return acting[0] if len(acting) == 1 else None
 
     def _starting_points(self) -> list[tuple[dict, float, str]]:
         """Desde dónde explicar lo que se ve: lo último que se sabía o, si no cuadra, la mano desde cero.

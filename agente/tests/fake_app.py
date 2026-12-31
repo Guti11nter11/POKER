@@ -120,4 +120,6 @@ class FakeApp:
     def _seat(self, i: int, p: dict) -> Seat:
         angle = math.pi / 2 + 2 * math.pi * i / self.n
         x, y = int(640 + 460 * math.cos(angle)), int(330 + 230 * math.sin(angle))
-        return Seat(Box(x - 50, y - 30, 100, 60), p["name"], p["stack"], p["bet"], not p["folded"], self.button == i)
+        acting = not self.state["over"] and self.state["to_act"] == i
+        box = Box(x - 50, y - 30, 100, 60)
+        return Seat(box, p["name"], p["stack"], p["bet"], not p["folded"], self.button == i, acting=acting)

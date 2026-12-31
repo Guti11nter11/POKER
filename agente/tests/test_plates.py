@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from farol.follower import Follower
+from farol.storage import Rivals
 from farol.vision.profile import Profile
 from farol.vision.table import TableReader, _Table, pure_amount, without_orange
 from farol.vision.types import Box, Seat
@@ -132,3 +134,23 @@ def test_whole_tournament_hand(reader, frame):
     assert {s.name[:4]: s.bet for s in view.seats if s.bet} == frame["bets"]  # «1.002», no «002»
     stacks = {s.name[:4]: s.stack for s in view.seats}
     assert all(stacks.get(n) == v for n, v in frame.get("stacks", {}).items())
+
+
+def test_follows_the_whole_tournament_hand(reader, brain, tmp_path):
+    """Las 9 capturas seguidas, sin decirle nada al seguidor: saca de la mesa y de la barra del turno que te
+    retiraste, la apuesta del flop que no se ve en ninguna captura, y al final no se fía del bote desfasado."""
+    follower = Follower(brain, Rivals(tmp_path / "rivales.json"))
+    for frame in HAND:
+        follower.update(reader.interpret(np.asarray(Image.open(HERE / frame["file"]).convert("RGB"))))
+        state = brain.view(follower.hand)
+        names = [p.name[:4] for p in follower.players]
+        still = sorted(n for n, p in zip(names, state["players"]) if not p["folded"])
+        assert still == sorted(frame["in_hand"] + (["Tú"] if frame["hole"] else [])), frame["file"]
+        if frame["street"] == "fin":
+            assert state["over"] and state["pot"] == 3132
+        else:
+            assert state["pot"] == frame["pot"] and state["street"] == frame["street"], frame["file"]
+            assert names[state["to_act"]] == (frame["acting"] or ["Tú"])[0], frame["file"]
+    assert (follower.hand["sb"], follower.hand["bb"], follower.hand["ante"]) == (150, 300, 30)
+    preflop, flop, river = ["f", "f", "c", "c", "f", "x"], ["x", "x", "r300", "c", "c"], ["r1002", "f", "f"]
+    assert follower.hand["actions"] == preflop + flop + ["x"] * 3 + river

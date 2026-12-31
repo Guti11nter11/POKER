@@ -135,6 +135,15 @@ fn past_street(s: &State, snap: &Snapshot, target: &[i32]) -> Act {
         // Se retira al afrontar una apuesta o, como tarde, en la última ronda pasada.
         return if tc > 0 || last_chance { Act::Fold } else { Act::Check };
     }
+    if tc > 0 && snap.unsure & bit(p) != 0 {
+        // No se ve bien si sigue y sus propias fichas dicen que no puso lo que costaba seguir: se retiró.
+        // Las fichas solo pueden exagerar lo puesto (si no se ve su apuesta de ahora), nunca quedarse cortas.
+        let own = snap.paid.get(i).copied().flatten().map(|v| v - snap.bets[i]);
+        let price = s.paid[i] + tc;
+        if own.is_some_and(|v| v < price && gap(v, price).is_none()) {
+            return Act::Fold;
+        }
+    }
     if need <= tc {
         return if tc > 0 { Act::Call } else { Act::Check };
     }
@@ -390,6 +399,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn folds_show_in_the_chips_when_no_cards_are_seen() {
+        // Una mesa en la que no se ven las cartas de nadie (todos «no se sabe»), pero sí las fichas, las
+        // apuestas y la barra del turno. Quien se retira, también si con eso cierra la ronda, no puso lo que
+        // costaba seguir: no hay que hacerle pagar. Solo se confunde, dentro del redondeo de las cantidades,
+        // con quien paga con las pocas fichas que le quedan.
+        let mut rng = Rng::new(33);
+        let (mut looks, mut wrong) = (0, 0);
+        for _ in 0..3000 {
+            let mut s = random_hand(&mut rng, 9);
+            let mut known = s.clone();
+            while !s.over {
+                let a = random_act(&s, &mut rng);
+                s.apply(a);
+                if !s.over {
+                    let mut snap = snap_of(&s);
+                    snap.unsure = (1u16 << s.n) - 1;
+                    snap.in_hand = 0;
+                    let (got, _) = infer(&known, &snap).unwrap();
+                    known = run(&known, &got);
+                    looks += 1;
+                    if (known.pot(), known.in_hand, known.to_act, known.street) != (s.pot(), s.in_hand, s.to_act, s.street) {
+                        wrong += 1;
+                        known = s.clone();
+                    }
+                }
+            }
+        }
+        eprintln!("mal {wrong} de {looks}");
+        assert!(wrong * 1000 < looks, "mal {wrong} de {looks}");
     }
 
     #[test]

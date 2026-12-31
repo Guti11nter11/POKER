@@ -236,3 +236,31 @@ def test_an_engine_error_while_drawing_the_table_does_not_stop_the_pilot():
     pilot.brain = Broken()
     pilot.follower = type("F", (), {"hand": {"x": 1}})()
     assert pilot._table() is None
+
+
+def test_says_whose_turn_it_is(brain, tmp_path):
+    """Mientras juegan los demás, la página dice a quién le toca (por su barra) o que te has retirado.
+
+    Nadie le cuenta al piloto lo que hiciste: lo saca de la mesa, como al jugar de verdad."""
+    pilot, source, told, _ = make(brain, tmp_path, players=6)
+    app, seen = source.app, set()
+    for _ in range(25):
+        for _ in range(10):
+            pilot.tick()
+            if told and told[-1]["phase"] == "consejo":
+                break
+        app.apply(told[-1]["analysis"]["action"])
+        while not app.state["over"] and app.state["to_act"] != 0:
+            source.refresh()
+            told.clear()
+            pilot.tick()
+            if app.state["players"][0]["folded"]:
+                assert told[-1]["message"] == "Te has retirado. Esperando la mano siguiente."
+                seen.add("fuera")
+            else:
+                who = app.state["players"][app.state["to_act"]]["name"]
+                assert told[-1]["message"] == f"Le toca a {who}. Esperando tu turno."
+                seen.add("turno")
+            app.bot_acts()
+        source.advance()
+    assert seen == {"fuera", "turno"}
