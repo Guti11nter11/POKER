@@ -258,7 +258,9 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     encima de un trozo de tapete vacío junto al borde verde de la mesa. Farol cree ver dos cartas boca
     arriba donde no hay nada (carta mal leída, o zona de cartas mal aprendida para un asiento con
     `_guess_cards`). Pendiente: saber junto a qué asiento está; exigir más seguridad a una carta que cae
-    fuera de las zonas de mano, mesa y asientos.
+    fuera de las zonas de mano, mesa y asientos. `cartas_fantasma_2.png`: el mismo sitio, justo encima de
+    una apuesta de fichas «80» en el tapete: probablemente la zona de cartas de uno de los rivales
+    inventados (Rival 3 / Rival 4).
   - `farol_mesa_inventada.png` (la mesa que dibuja Farol, no la app): 5 rivales. josemanue7 228 y
     Damianaves 320 (repartidor) parecen reales; **«CASINO» All-in con apuesta 20, «Rival 3» 266 y «Rival 4»
     266 son inventados** según el usuario. Hipótesis: «CASINO» es un rótulo de la app leído como nombre (y
