@@ -154,3 +154,19 @@ def test_follows_the_whole_tournament_hand(reader, brain, tmp_path):
     assert (follower.hand["sb"], follower.hand["bb"], follower.hand["ante"]) == (150, 300, 30)
     preflop, flop, river = ["f", "f", "c", "c", "f", "x"], ["x", "x", "r300", "c", "c"], ["r1002", "f", "f"]
     assert follower.hand["actions"] == preflop + flop + ["x"] * 3 + river
+
+
+def test_hole_zone_that_no_longer_fits(reader):
+    """Mesa calibrada en otro sitio: la zona de la carta de la izquierda (una tira estrecha, medio tapada por la
+    otra) ya no cae encima. Antes solo salía una carta y no había consejo; ahora se busca la pareja en toda la
+    imagen a partir de la que sí se ve, y se avisa de que conviene recalibrar."""
+    img = np.asarray(Image.open(HERE / "tema2_mano_01.png").convert("RGB"))
+    size = (img.shape[1], img.shape[0])
+    view = reader.interpret(img)
+    profile = Profile.from_view(view, size, img)
+    assert TableReader().interpret(img, profile).hole == ["Jc", "5h"]
+    x, y, w, h = profile.hole[0]
+    profile.hole[0] = (x - 1.2 * w, y, w, h)  # la ventana se ha movido un poco
+    moved = TableReader().interpret(img, profile)
+    assert moved.hole == ["Jc", "5h"]
+    assert any("volver a calibrar" in p for p in moved.problems)

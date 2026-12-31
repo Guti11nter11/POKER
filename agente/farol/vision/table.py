@@ -603,11 +603,31 @@ class _Table:
                     return True
         return False
 
+    def _other_hole_card(self) -> None:
+        """Con la mesa calibrada solo ha salido una de tus cartas: la zona de la otra ya no encaja.
+
+        Pasa si la mesa se calibró en otra sala o la ventana ha cambiado de tamaño o de sitio. La de la izquierda
+        queda medio tapada y su zona es una tira estrecha: un poco de desvío basta para perderla. Se busca en
+        toda la imagen la pareja que lleva la carta que sí se ha visto, y se avisa de que conviene recalibrar.
+        """
+        one = self.hole[0]
+        board = {c.code for c in self.board}
+        faces = [c for c in self._everywhere[0] if c.code != "??" and c.code not in board]
+        for row in self._rows(faces):
+            if len(row) == 2 and any(c.code == one.code and _covered(c.box, one.box) > 0.3 for c in row):
+                self.hole = row
+                self.view.problems.append(
+                    "La zona de una de tus cartas no encaja con la mesa: conviene volver a calibrarla."
+                )
+                return
+
     def _find_hole(self, faces: list[SeenCard]) -> None:
         width, height = self.size
         if len(self.profile.hole) == 2:
             seen = [self._card(self.img, self._area(r)) for r in self.profile.hole]
             self.hole = [c for c in seen if c is not None and c.code != "??"]
+            if len(self.hole) == 1:
+                self._other_hole_card()
         else:
             top = min((c.box.y for c in self.board), default=0)
             rows = self._rows([c for c in faces if c not in self.board])

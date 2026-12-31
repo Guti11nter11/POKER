@@ -394,6 +394,12 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     `$(rustc --print sysroot)/lib/rustlib/src/rust/library`, y
     `RUSTC_BOOTSTRAP=1 cargo build --release -p farol-wasm --target wasm32-unknown-unknown -Zbuild-std=std,panic_abort`,
     y después el `wasm-opt` del script. Todas las pruebas pasan con el nuevo `farol.wasm`.
+  - En directo (31-dic, 14:00): con la mesa calibrada solo salía tu carta de la derecha (3♦ sin el 8♥, 9♠ sin
+    la J♣). La zona aprendida de la izquierda es una tira estrecha (la tapa la otra) y la calibración del
+    usuario era de otra mesa o de otra ventana; `improve_profile` no corrige zonas ya guardadas. Calibrando
+    con cualquier captura del torneo se leen bien las dos en todas. Arreglo: si solo sale una, se busca en
+    toda la imagen la pareja que lleva esa carta (`_other_hole_card`) y se apunta en `problems` que conviene
+    recalibrar (`test_hole_zone_that_no_longer_fits`). Se le dijo que pulse «Volver a calibrar».
   - **Falta:** que el usuario juegue con `INICIAR.bat --tiempos` (primero en el torneo, que es donde se ven
     los dorsos) y comparar con la cuarta medición: turnos sin consejo y por qué (sobre todo «no se entendía la
     mano»), y si la seguridad enseñada baja cuando Farol se lía. En la partida rápida los rivales no enseñan
