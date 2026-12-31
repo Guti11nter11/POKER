@@ -245,14 +245,14 @@ def _share(img: np.ndarray, box: Box, test) -> float | None:
 
 
 def without_orange(img: np.ndarray, texts: list[SeenText]) -> list[SeenText]:
-    """Quita el número de una o dos cifras del círculo naranja de cada jugador: no son fichas ni apuestas.
+    """Quita el número de hasta tres cifras del círculo naranja de cada jugador: no son fichas ni apuestas.
 
     Sus cifras son gruesas y naranjas: llenan más su caja que las fichas en amarillo («436»: 0,14; «14»: 0,34)."""
 
     def badge(t: SeenText) -> bool:
         b, k = t.box, max(2, t.box.h // 6)
         inner = Box(b.x + k, b.y + k, b.w - 2 * k, b.h - 2 * k)
-        return t.text.strip().isdigit() and len(t.text.strip()) <= 2 and (_share(img, inner, _orange) or 0) >= 0.27
+        return t.text.strip().isdigit() and len(t.text.strip()) <= 3 and (_share(img, inner, _orange) or 0) >= 0.27
 
     return [t for t in texts if not badge(t)]
 
@@ -577,6 +577,9 @@ class _Table:
 
             pairs = [r for r in rows if len(r) == 2]
             pairs = [p for p in pairs if _union([c.box for c in p]).y > top] or pairs
+            # Las propias están en la mitad de abajo. Arriba, una pareja boca arriba es de un rival que
+            # enseña al final de la mano: si tú no tienes cartas, no se toman por las tuyas.
+            pairs = [p for p in pairs if _center(_union([c.box for c in p]))[1] > 0.5 * height]
             # Sin pareja se acepta una carta sola, pero solo donde estarían las propias.
             alone = []
             for row in rows:

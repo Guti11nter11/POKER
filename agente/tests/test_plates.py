@@ -43,3 +43,14 @@ def test_real_plates(reader, name):
     seat = Seat(Box(x0, y0, x1 - x0, stack_t.box.y + stack_t.box.h - y0), stack=pure_amount(stack_t.text))
     _Table(reader, big, (big.shape[1], big.shape[0]), Profile())._look_at_plate(seat)
     assert (seat.in_hand, seat.acting) == (in_hand, acting)
+
+
+def test_whole_table_at_showdown(reader):
+    """Final de mano: tú te has retirado (se ve tu avatar) y dos rivales enseñan sus cartas arriba."""
+    img = np.asarray(Image.open(HERE / "mesa_entera_final.png").convert("RGB"))
+    view = reader.interpret(img)
+    assert view.board == ["6h", "6d", "Ts", "As", "8c"] and view.pot == 596
+    assert view.hole == []  # las de josemanue71 no son las tuyas
+    assert view.hero_stack == 252
+    assert {s.name for s in view.seats} == {"Hsr14", "josemanue71"}
+    assert all(s.bet == 0 for s in view.seats)  # el círculo «100» no es una apuesta

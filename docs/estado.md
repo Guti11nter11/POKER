@@ -301,6 +301,14 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   - **Para seguir:** el botón «Guardar captura» de la página guarda la imagen entera que ve Farol en
     `%APPDATA%\Farol\capturas\`, que se puede leer con `device_stage_files`. Pedir al usuario que lo pulse
     cuando haya errores y probar el lector con esas imágenes (cartas fantasma, apuestas, una sola carta).
+  - `mesa_entera_final.png` (captura entera, final de mano: el usuario se había retirado, avatar de cebra
+    visible; Hsr14 y josemanue71 all-in enseñando A♦8♠ y J♣10♥ arriba; Hsr14 con 52 detrás). Sin perfil,
+    Farol tomaba **las cartas de josemanue71 por las del usuario**, la placa de josemanue71 («0») por la
+    suya y al usuario («Gutinter12») por un rival con apuesta 100 (el círculo naranja de 3 cifras).
+    Arreglado: las cartas propias tienen que estar en la mitad de abajo (`_find_hole`), y el círculo puede
+    tener hasta 3 cifras. Prueba con la captura entera (222 pruebas). Insignias «100%» / «0%» de quién
+    gana: no se leen como dinero (ya se excluía «%»). El botón «D» de esta mesa no se detecta («No veo
+    quién reparte»): pendiente.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
