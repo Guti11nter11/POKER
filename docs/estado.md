@@ -323,6 +323,21 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     a aprender» esta vez y bajar la versión nueva.
   - Cierre: `BrainError: la carta As está repetida` en `Pilot._table` (`brain.view`). Arreglado: `_table`
     devuelve `None`, y el seguidor da «duda» si la misma carta sale dos veces (224 pruebas).
+  - **Otra modalidad (torneo) con otro tema** (`tema2_*.png`): mesa de 7, madera y tapete verde, dorsos
+    rojos, panel del torneo arriba a la izquierda («Nivel actual», «Bote total de premios: 50 €»,
+    «Inscripción tardía», «Mi posición: 52 / 149»), rótulo «SALIÓ DE LA MESA», insignias naranjas de
+    3 cifras, fichas con punto de miles. La otra modalidad es «partida rápida» (el tema espacial). La barra
+    del turno es verde y **amarilla/naranja cuando es tiempo extra**; no siempre es del mismo color.
+    Arreglado y probado con las 3 capturas (227 pruebas):
+    - `_has_bar`: barra sin mirar el color (tira de color vivo sobre carril negro; entera, sin carril).
+      Se mira también sin perfil (`_find_players`).
+    - Si a un rival le corre la barra, no es tu turno: las casillas «○ RETIRARSE / ○ IGUALAR» de decidir
+      por adelantado se tomaban por botones.
+    - Apuestas: como mucho a 0,10 del ancho de la imagen de su dueño (antes 0,14). El montón «30» de la
+      izquierda (bote ya recogido; pozo total 105 = 30 + 25 + 50) se tomaba por tu apuesta.
+    - Sin perfil, cartas sin placa cerca no son un rival si los demás tienen nombre (las de quien tiene
+      «Salió de la mesa» encima de la placa).
+    - Las cartas boca abajo rojas también salen «en la mano»; el tiburón (retirado), fuera.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

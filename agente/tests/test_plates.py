@@ -54,3 +54,22 @@ def test_whole_table_at_showdown(reader):
     assert view.hero_stack == 252
     assert {s.name for s in view.seats} == {"Hsr14", "josemanue71"}
     assert all(s.bet == 0 for s in view.seats)  # el círculo «100» no es una apuesta
+
+
+@pytest.mark.parametrize(
+    "name, turn, acting, folded",
+    [
+        ("tema2_turno_rival", False, "adrian82", None),  # casillas de adelanto: no son tu turno
+        ("tema2_mi_turno", True, None, None),
+        ("tema2_tiempo_extra", True, None, "adrian82"),  # tu barra en naranja (tiempo extra); tiburón = se retiró
+    ],
+)
+def test_tournament_table_other_theme(reader, name, turn, acting, folded):
+    """Mesa de 7 con otro tema (madera, dorsos rojos) y el panel del torneo arriba a la izquierda."""
+    view = reader.interpret(np.asarray(Image.open(HERE / f"{name}.png").convert("RGB")))
+    assert view.my_turn is turn and view.pot == 105
+    assert view.hero_bet == 0  # el montón «30» de la izquierda es el bote, no tu apuesta
+    assert len(view.seats) == 5 and all(s.name for s in view.seats)
+    assert [acting in (s.name or "") for s in view.seats if s.acting] == ([True] if acting else [])
+    assert [folded in (s.name or "") for s in view.seats if s.in_hand is False] == ([True] if folded else [])
+    assert sorted(s.bet for s in view.seats if s.bet) == [25, 50]

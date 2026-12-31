@@ -223,16 +223,34 @@ def _light(px: np.ndarray) -> np.ndarray:
     return (px.min(-1) > 150) & (px.max(-1) - px.min(-1) < 35)
 
 
-def _green(px: np.ndarray) -> np.ndarray:
-    """Píxeles verde vivo: la barra del tiempo de quien tiene el turno."""
-    px = px.astype(np.int16)
-    return (px[..., 1] > 150) & (px[..., 0] < 120) & (px[..., 2] < 120)
-
-
 def _orange(px: np.ndarray) -> np.ndarray:
     """Píxeles naranja o amarillo fuerte: las cifras del círculo que tiene cada jugador y que no hay que leer."""
     px = px.astype(np.int16)
     return (px[..., 0] > 150) & (px[..., 1] > 90) & (px[..., 2] < 90) & (px[..., 0] - px[..., 2] > 100)
+
+
+def _has_bar(img: np.ndarray, box: Box) -> bool:
+    """Barra del tiempo de quien tiene el turno: una tira de color vivo (verde, amarillo, naranja: el que
+    sea) sobre un carril negro, de lado a lado bajo la placa. Vale aunque la barra esté casi gastada."""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = max(0, box.x), max(0, box.y), min(w, box.x + box.w), min(h, box.y + box.h)
+    if x1 - x0 < 10 or y1 - y0 < 2:
+        return False
+    px = img[y0:y1, x0:x1].astype(np.int16)
+    top, low = px.max(-1), px.min(-1)
+    vivid = (top > 150) & (top - low > 110)
+    dark = top < 40
+    rows = 0
+    for v, d in zip(vivid, dark):
+        run = best = 0
+        for on in v:
+            run = run + 1 if on else 0
+            best = max(best, run)
+        # La parte llena y el carril negro juntos ocupan casi todo el ancho de la placa.
+        # Recién empezada, la barra está entera y el carril no se ve.
+        if best >= 0.08 * len(v) and ((v | d).mean() > 0.55 and d.any() or best > 0.5 * len(v)):
+            rows += 1
+    return rows >= 2
 
 
 def _share(img: np.ndarray, box: Box, test) -> float | None:
@@ -437,6 +455,9 @@ class _Table:
         else:
             self._find_players(free, backs + shown)
         self._known_hero()
+        if any(s.acting for s in view.seats):
+            # A otro le corre el tiempo: lo que parecen botones son las casillas de decidir por adelantado.
+            view.my_turn = False
         view.to_call = self._to_call()
         self._judge(buttons)
         return view
@@ -974,8 +995,13 @@ class _Table:
             if i in holders:
                 seat.regions["cards"] = holders[i]
             seats.append(seat)
-        # Una mano sin placa cerca es de un rival del que no se lee ni el nombre.
-        seats += [Seat(hand, in_hand=True, regions={"cards": hand}) for hand in lonely]
+        # Una mano sin placa cerca es de un rival del que no se lee ni el nombre. Si los demás enseñan su
+        # nombre, no: serán las cartas de alguien separadas de su placa por un rótulo («Salió de la mesa»).
+        if not any(s.name for s in seats):
+            seats += [Seat(hand, in_hand=True, regions={"cards": hand}) for hand in lonely]
+        for seat in seats:
+            if seat.name is not None:
+                self._look_at_plate(seat)
         if mine:
             view.hero_stack = mine.chips
             view.regions["hero_stack"] = [mine.stack.box]
@@ -1105,8 +1131,7 @@ class _Table:
             pass
         elif backs is not None and backs < 0.08 and seat.in_hand is None:
             seat.in_hand = False
-        bar = _share(self.img, Box(round(b.x - 0.2 * b.w), b.y + b.h, round(1.4 * b.w), round(0.7 * b.h)), _green)
-        seat.acting = bar is not None and bar > 0.12
+        seat.acting = _has_bar(self.img, Box(round(b.x - 0.2 * b.w), b.y + b.h, round(1.4 * b.w), round(0.8 * b.h)))
 
     def _guess_cards(self, seats: list[Seat], fixed: list[SeatRegions], lacking: dict[int, Box]) -> None:
         """Con la mesa calibrada, las cartas de quien no tiene sitio para ellas se miran donde las tienen los
@@ -1216,7 +1241,7 @@ class _Table:
             value = pure_amount(t.text)
             if value is None or value <= 0 or (mine and not 0.5 < t.box.h / mine.stack.box.h < 2):
                 continue
-            i = self._nearest(t.box, areas, hero, 0.14 * self.size[0])
+            i = self._nearest(t.box, areas, hero, 0.10 * self.size[0])
             # Lo apostado se pone hacia el centro; lo que queda más afuera es otra cosa (la casilla de apostar).
             if i is None or not self._inwards(t.box, areas[i] if i >= 0 else hero):
                 continue
