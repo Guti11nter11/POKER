@@ -268,6 +268,9 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     llena y una captura entera de la app. **Para POKER 4:** no aceptar dos asientos cuyas zonas de fichas
     se solapen; no aceptar como nombre palabras del rótulo de la app; un asiento sin nombre que nunca
     cambia ni tiene cartas, fuera.
+  - Capturas de ese momento (`rival_jose.png`, `rival_damian.png`, `mi_placa_cartas.png`): **en la mesa solo
+    hay 2 rivales** (josemanue71 y Damianaves) y el usuario (Gutinter12). Farol dibujaba 5: tres de más.
+    En las tres el círculo se quita bien y los dos rivales salen «en la mano» (8 pruebas de placas).
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

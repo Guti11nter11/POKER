@@ -19,6 +19,8 @@ CASES = {
     "rival_allin": (["David63P", "456", "0"], True, False),
     "mi_placa_turno": (["10", "K", "Gutinter12", "436"], None, True),
     "rival_con_dorsos": (["Gutinter12", "496"], None, True),
+    "rival_jose": (["josemanue71", "220"], True, False),
+    "rival_damian": (["Damianaves", "302"], True, False),
 }
 
 
