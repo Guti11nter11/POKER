@@ -309,6 +309,13 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     tener hasta 3 cifras. Prueba con la captura entera (222 pruebas). Insignias «100%» / «0%» de quién
     gana: no se leen como dinero (ya se excluía «%»). El botón «D» de esta mesa no se detecta («No veo
     quién reparte»): pendiente.
+  - **Aviso del usuario: los colores cambian según el formato (tema) que elija el amigo.** Las pruebas de
+    color de `_look_at_plate` (dorsos gris claro, barra verde) y `without_orange` (cifras naranjas) solo
+    valen para el tema actual. Para POKER 4, hacerlas independientes del color: cartas boca abajo = la zona
+    encima de la placa se parece entre los rivales que siguen (todos el mismo dorso) y no a la de quien
+    se retiró (cada avatar es distinto); turno = franja nueva bajo una sola placa, comparando con las demás
+    o con la lectura anterior; círculo = número corto en una caja casi cuadrada junto a la esquina de la
+    placa. Pedir capturas enteras («Guardar captura») con otro tema.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
