@@ -333,6 +333,8 @@ class TableReader:
         #: la mano siguiente, así que se busca en toda la imagen como mucho dos veces por mano. Guarda las
         #: cartas propias, dónde estaba y cuántas veces se ha buscado.
         self.dealer_seen: tuple[tuple[str, ...], Box | None, int] | None = None
+        #: Mano (cartas propias) en la que ya se buscaron jugadores nuevos en toda la imagen.
+        self.plates_seen: tuple[str, ...] | None = None
 
     def interpret(self, img: np.ndarray, profile: Profile | None = None) -> TableView:
         """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte.
@@ -959,9 +961,12 @@ class _Table:
         holders, lonely = self._deal(others, places, out)
         seats = []
         for i, p in enumerate(rivals):
-            if p.chips == 0 and i not in holders:
-                continue  # ni fichas ni cartas: no está jugando, o no es un jugador
             seat = Seat(p.box, p.name.text, p.chips, in_hand=(i in holders) if holders or lonely or i in out else None)
+            if p.chips == 0 and i not in holders:
+                # Fichas a 0 sin cartas a la vista: all-in si encima hay cartas boca abajo; si no, no juega.
+                self._look_at_plate(seat)
+                if not seat.in_hand:
+                    continue
             seat.regions = {"name": p.name.box, "stack": p.stack.box}
             if i in holders:
                 seat.regions["cards"] = holders[i]
@@ -1023,9 +1028,19 @@ class _Table:
                     seats[i].in_hand = i in holders
         for seat in seats:
             self._look_at_plate(seat)
-        # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía.
-        kept = [(s, r) for s, r in zip(seats, fixed) if s.name is not None or s.stack is not None or s.in_hand]
+        # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía. Si los demás enseñan su nombre,
+        # un asiento sin nombre tampoco es un jugador (se leería un trozo de mesa como si lo fuera).
+        named = any(s.name for s in seats)
+        kept = [
+            (s, r)
+            for s, r in zip(seats, fixed)
+            if (s.name is not None or s.stack is not None or s.in_hand) and (s.name is not None or not named)
+        ]
         seats, fixed = [s for s, _ in kept], [r for _, r in kept]
+        if self.regional:
+            for seat in self._newcomers(seats):
+                seats.append(seat)
+                fixed.append(SeatRegions())
 
         mine = None if profile.hero_stack else self._own_plate(*self._plates(texts))
         if mine:
@@ -1047,6 +1062,30 @@ class _Table:
         if not any(s.dealer for s in seats) and not all(places):
             self._dealer(rest, seats, hero)
         view.seats = seats
+
+    def _newcomers(self, seats: list[Seat]) -> list[Seat]:
+        """Jugadores que no están en la mesa aprendida (se sentaron después). Se buscan en toda la imagen como
+        mucho una vez por mano y nunca en tu turno; los que salgan se apuntan para el perfil."""
+        view, hand = self.view, tuple(self.view.hole)
+        if len(hand) != 2 or view.my_turn or self.reader.plates_seen == hand:
+            return []
+        self.reader.plates_seen = hand
+        with clock.phase("buscar_jugadores"):
+            texts = without_orange(self.img, self.reader.texts.find(self.img))
+        mine = [self._area(self.profile.hero_stack)] if self.profile.hero_stack else []
+        taken = [b for s in seats for b in s.regions.values()] + mine + [s.box for s in seats]
+        out = []
+        for plate in self._plates(texts)[0]:
+            if plate.chips is None or any(_covered(plate.box, b) > 0.3 or _covered(b, plate.box) > 0.3 for b in taken):
+                continue
+            seat = Seat(plate.box, plate.name.text, plate.chips, regions={"name": plate.name.box, "stack": plate.stack.box})
+            self._look_at_plate(seat)
+            k = len(out)
+            view.learned[f"newseat.{k}.name"] = self.profile.to_region(plate.name.box, self.size, 0.3)
+            view.learned[f"newseat.{k}.stack"] = self.profile.to_region(plate.stack.box, self.size, 0.4)
+            taken.append(plate.box)
+            out.append(seat)
+        return out
 
     def _look_at_plate(self, seat: Seat) -> None:
         """Lo que se ve alrededor de la placa sin leer nada: dos cartas claras boca abajo encima (sigue en la

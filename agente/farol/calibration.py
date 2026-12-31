@@ -87,6 +87,7 @@ class Calibrator:
             out = Profile.from_dict(self.draft.to_dict())
         # Un asiento del que no se sabe ni el nombre ni las fichas no sirve para leer: fuera.
         out.seats = [s for s in out.seats if s.name is not None or s.stack is not None] or out.seats
+        out.tidy()
         out.confirmed = True
         return out
 

@@ -19,7 +19,7 @@ from .pilot import Options, Pilot
 from .screen import SourceError, android_devices, monitors, open_source
 from .storage import JsonFile, Rivals, data_dir
 from .timing import clock
-from .vision.profile import Profile
+from .vision.profile import Profile, SeatRegions
 
 DEFAULTS: dict[str, Any] = {
     "source": {"kind": "conexion", "page": None, "monitor": 1, "region": None, "serial": None},
@@ -241,8 +241,12 @@ class Service:
             if not profile.confirmed:
                 return
             changed = False
+            newcomers: dict[str, dict] = {}
             for key, region in places.items():
                 parts = key.split(".")
+                if parts[0] == "newseat":
+                    newcomers.setdefault(parts[1], {})[parts[2]] = tuple(region)
+                    continue
                 holder = profile
                 if parts[0] == "seats":
                     if int(parts[1]) >= len(profile.seats):
@@ -251,6 +255,11 @@ class Service:
                 if getattr(holder, parts[-1], 0) is None:
                     setattr(holder, parts[-1], tuple(region))
                     changed = True
+            for found in newcomers.values():
+                # Alguien que se sentó después de aprender la mesa: se añade su asiento.
+                profile.seats.append(SeatRegions(**found))
+                changed = True
+            changed |= profile.tidy()
             for region in ignore or []:
                 if tuple(region) not in profile.ignore:
                     profile.ignore.append(tuple(region))

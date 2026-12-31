@@ -230,7 +230,35 @@ class Profile:
 
     @classmethod
     def load(cls, path: Path | str) -> Profile:
-        return cls.from_dict(json.loads(Path(path).read_text("utf-8")))
+        profile = cls.from_dict(json.loads(Path(path).read_text("utf-8")))
+        profile.tidy()
+        return profile
+
+    def tidy(self) -> bool:
+        """Quita rivales que no existen: dos asientos en el mismo sitio, o uno sin nombre cuando los demás lo
+        tienen (en esa mesa todo jugador enseña su nombre). Devuelve si ha quitado alguno."""
+        kept: list[SeatRegions] = []
+        named = any(s.name for s in self.seats)
+        for seat in self.seats:
+            if named and seat.name is None:
+                continue
+            if any(_overlap(a, b) > 0.3 for other in kept for a, b in ((seat.name, other.name), (seat.stack, other.stack))):
+                continue
+            kept.append(seat)
+        changed = len(kept) != len(self.seats)
+        self.seats = kept
+        return changed
+
+
+def _overlap(a: Region | None, b: Region | None) -> float:
+    """Qué parte de la menor de dos regiones cae dentro de la otra (0 si falta alguna)."""
+    if a is None or b is None:
+        return 0.0
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / min(a[2] * a[3], b[2] * b[3])
 
 
 def _same_seat(seat: SeatRegions, others: list[SeatRegions]) -> SeatRegions | None:

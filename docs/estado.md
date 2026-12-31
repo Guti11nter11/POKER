@@ -273,6 +273,17 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   - Capturas de ese momento (`rival_jose.png`, `rival_damian.png`, `mi_placa_cartas.png`): **en la mesa solo
     hay 2 rivales** (josemanue71 y Damianaves) y el usuario (Gutinter12). Farol dibujaba 5: tres de más.
     En las tres el círculo se quita bien y los dos rivales salen «en la mano» (8 pruebas de placas).
+  - El usuario arregló él mismo lo de «CASINO». Recalibrar no servía (se vuelve a aprender lo mal leído) y
+    no quiere recalibrar. **Hecho (220 pruebas):**
+    - `Profile.tidy` (al cargar mesa.json, al confirmar y al aprender): quita asientos sin nombre cuando los
+      demás lo tienen y asientos cuyo nombre o fichas caen en el sitio de otro. Arregla el mesa.json que ya
+      tiene el usuario sin recalibrar.
+    - Al leer (`_known_players`): si los demás tienen nombre, un asiento sin nombre no cuenta.
+    - Jugadores nuevos (`_newcomers`): con la mesa confirmada, una vez por mano y fuera de tu turno se buscan
+      textos en toda la imagen; una placa nombre + fichas que no esté en ningún sitio aprendido se añade y se
+      apunta (`newseat.N.name/stack` → `Service.improve_profile`).
+    - Sin perfil, un rival con fichas 0 y sin cartas vistas ya no se descarta si encima tiene cartas boca
+      abajo (all-in).
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a

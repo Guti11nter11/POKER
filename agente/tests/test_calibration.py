@@ -117,3 +117,27 @@ def test_a_seat_never_seen_whole_does_not_block_forever(monkeypatch):
     assert calibrator.ready
     proposal = calibrator.proposal()
     assert len(proposal.seats) == 2 and not proposal.missing(every_seat=False)
+
+
+def test_tidy_removes_invented_rivals():
+    from farol.vision.profile import SeatRegions
+
+    profile = Profile(seats=[
+        SeatRegions(name=(0.1, 0.1, 0.1, 0.03), stack=(0.1, 0.13, 0.1, 0.03)),
+        SeatRegions(stack=(0.5, 0.13, 0.1, 0.03)),  # sin nombre: «Rival 3»
+        SeatRegions(name=(0.11, 0.1, 0.1, 0.03), stack=(0.11, 0.13, 0.1, 0.03)),  # el mismo sitio otra vez
+        SeatRegions(name=(0.8, 0.1, 0.1, 0.03), stack=(0.8, 0.13, 0.1, 0.03)),
+    ])
+    assert profile.tidy() and [s.name[0] for s in profile.seats] == [0.1, 0.8]
+    assert not profile.tidy()
+
+
+def test_a_newcomer_is_added_to_the_profile(tmp_path):
+    service = Service(folder=tmp_path)
+    table = standard_table()
+    service.profile = Profile.from_view(_read(table), table.image.size, table.img)
+    service.profile.confirmed = True
+    before = len(service.profile.seats)
+    service.improve_profile({"newseat.0.name": (0.45, 0.02, 0.1, 0.03), "newseat.0.stack": (0.45, 0.05, 0.1, 0.03)})
+    assert len(service.profile.seats) == before + 1
+    assert Profile.load(tmp_path / "mesa.json").seats[-1].name == (0.45, 0.02, 0.1, 0.03)

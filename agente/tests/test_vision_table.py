@@ -313,7 +313,8 @@ def test_calibrated_table_looks_for_the_dealer_once_per_hand():
     counting = _Counting(table)
     first = counting.reader.interpret(table.img, profile)
     second = counting.reader.interpret(table.img, profile)
-    assert counting.everywhere == 1
+    # Una vez por mano: el repartidor (cartas) y jugadores nuevos (textos). La segunda lectura, ninguna.
+    assert counting.everywhere == 2
     assert [s.dealer for s in first.seats] == [s.dealer for s in second.seats] == [True, False, False]
     # Donde ha salido se apunta, para no tener que buscarlo más.
     assert list(first.learned) == ["seats.0.dealer"]
@@ -359,3 +360,16 @@ def test_calibrated_bet_wins_by_majority():
     reader.texts.recognize = lambda img, boxes, stretch=1.0: [("46", 0.9) for _ in boxes]
     view = reader.interpret(table.img, profile)
     assert view.seats[0].bet == 46
+
+
+def test_calibrated_table_finds_someone_who_sat_down_later():
+    profile = _calibrated(standard_table())
+    gone = profile.seats.pop(1)
+    table = standard_table(turn=False)
+    reader = table.reader()
+    view = reader.interpret(table.img, profile)
+    assert len(view.seats) == 3
+    assert {k.split(".")[2] for k in view.learned if k.startswith("newseat.")} == {"name", "stack"}
+    assert gone.name is not None
+    # En la misma mano no se vuelve a buscar.
+    assert not any(k.startswith("newseat.") for k in reader.interpret(table.img, profile).learned)
