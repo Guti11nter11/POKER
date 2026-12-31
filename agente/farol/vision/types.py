@@ -58,6 +58,8 @@ class Seat:
     #: Tiene cartas. `None` si no se puede saber.
     in_hand: bool | None = None
     dealer: bool = False
+    #: Tiene la barra verde del tiempo debajo de la placa: le toca a él.
+    acting: bool = False
     #: Dónde se ha leído cada dato (name, stack, bet, cards, dealer).
     regions: dict[str, Box] = field(default_factory=dict)
 

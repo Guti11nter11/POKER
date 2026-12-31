@@ -235,7 +235,19 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     tiene uno y cambia durante la partida). Puede que se lea como apuesta o fichas: posible causa del «16»
     en vez de «2».
     `rival_retirado.png` (así queda quien se retira): encima de la placa se ve **su avatar entero** (un
-    dibujo en un círculo), fichas «1.184» (punto de miles) y su círculo naranja («50»). Sin barra verde. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
+    dibujo en un círculo), fichas «1.184» (punto de miles) y su círculo naranja («50»). Sin barra verde.
+    `rival_en_mano.png`: quien sigue en la mano tiene **dos cartas claras boca abajo** encima de la placa.
+    El bote sale como «Pozo total: 92» (ya se entendía).
+  - **Hecho con esas capturas** (`_look_at_plate`, `without_orange`, table.py; 6 pruebas en
+    `tests/test_plates.py` con las capturas reales, 214 en total):
+    - Sigue en la mano si encima de la placa hay píxeles claros grises (> 30 %); retirado si casi no hay
+      (< 8 %, se ve el avatar). All-in (fichas 0) o con apuesta delante: siempre en la mano.
+    - `Seat.acting`: barra verde debajo de la placa = le toca. **Aún no lo usa el seguidor**: siguiente
+      paso, para saber de quién es el turno y no esperar a adivinarlo.
+    - El número de 1–2 cifras del círculo naranja (y el «0» amarillo del mismo tipo) se quita de los textos
+      antes de leer fichas o apuestas.
+  - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
+    seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
 

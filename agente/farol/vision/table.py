@@ -217,6 +217,46 @@ def _pot_amount(t: SeenText) -> tuple[float, float] | None:
     return (after[0] if after else spans[-1][1]), t.score
 
 
+def _light(px: np.ndarray) -> np.ndarray:
+    """Píxeles claros y grises: el dorso de las cartas de los rivales en esta mesa."""
+    px = px.astype(np.int16)
+    return (px.min(-1) > 150) & (px.max(-1) - px.min(-1) < 35)
+
+
+def _green(px: np.ndarray) -> np.ndarray:
+    """Píxeles verde vivo: la barra del tiempo de quien tiene el turno."""
+    px = px.astype(np.int16)
+    return (px[..., 1] > 150) & (px[..., 0] < 120) & (px[..., 2] < 120)
+
+
+def _orange(px: np.ndarray) -> np.ndarray:
+    """Píxeles naranja o amarillo fuerte: las cifras del círculo que tiene cada jugador y que no hay que leer."""
+    px = px.astype(np.int16)
+    return (px[..., 0] > 150) & (px[..., 1] > 90) & (px[..., 2] < 90) & (px[..., 0] - px[..., 2] > 100)
+
+
+def _share(img: np.ndarray, box: Box, test) -> float | None:
+    """Qué parte de una caja de la imagen cumple una prueba de color. `None` si la caja se sale."""
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = max(0, box.x), max(0, box.y), min(w, box.x + box.w), min(h, box.y + box.h)
+    if x1 - x0 < 3 or y1 - y0 < 3 or (x1 - x0) * (y1 - y0) < 0.5 * box.w * box.h:
+        return None
+    return float(test(img[y0:y1, x0:x1]).mean())
+
+
+def without_orange(img: np.ndarray, texts: list[SeenText]) -> list[SeenText]:
+    """Quita el número de una o dos cifras del círculo naranja de cada jugador: no son fichas ni apuestas.
+
+    Sus cifras son gruesas y naranjas: llenan más su caja que las fichas en amarillo («436»: 0,14; «14»: 0,34)."""
+
+    def badge(t: SeenText) -> bool:
+        b, k = t.box, max(2, t.box.h // 6)
+        inner = Box(b.x + k, b.y + k, b.w - 2 * k, b.h - 2 * k)
+        return t.text.strip().isdigit() and len(t.text.strip()) <= 2 and (_share(img, inner, _orange) or 0) >= 0.27
+
+    return [t for t in texts if not badge(t)]
+
+
 def _to_cents(view: TableView, bare: dict[str, int]) -> None:
     """Pasa a céntimos los números solos según lo que son (fichas o apuestas)."""
 
@@ -329,7 +369,7 @@ class TableReader:
             self._crops.move_to_end(key)
             return found
         with clock.phase("texto_region"):
-            found = self.texts.find(img, Box(x0, y0, x1 - x0, y1 - y0))
+            found = without_orange(img, self.texts.find(img, Box(x0, y0, x1 - x0, y1 - y0)))
         self._crops[key] = found
         if len(self._crops) > self.CACHE:
             self._crops.popitem(last=False)
@@ -372,7 +412,7 @@ class _Table:
             view.cards = list(self._everywhere[0])
         if not self.regional:
             with clock.phase("texto_global"):
-                view.texts = self.reader.texts.find(self.img)
+                view.texts = without_orange(self.img, self.reader.texts.find(self.img))
         faces = [c for c in view.cards if c.code != "??"]
         backs = [c for c in view.cards if c.code == "??"]
         self._find_board(faces)
@@ -418,7 +458,7 @@ class _Table:
         if found:
             return found
         with clock.phase("texto_region"):
-            return self.reader.texts.find(self.img, box)
+            return without_orange(self.img, self.reader.texts.find(self.img, box))
 
     def _read_area(self, box: Box) -> list[SeenText]:
         """Textos de un trozo de la captura. Se suman a los de la lectura, sin repetir."""
@@ -981,6 +1021,8 @@ class _Table:
                     seats[i].regions["cards"] = holders[i]
                 if i in out or holders or any(s.in_hand for s in seats):
                     seats[i].in_hand = i in holders
+        for seat in seats:
+            self._look_at_plate(seat)
         # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía.
         kept = [(s, r) for s, r in zip(seats, fixed) if s.name is not None or s.stack is not None or s.in_hand]
         seats, fixed = [s for s, _ in kept], [r for _, r in kept]
@@ -1005,6 +1047,24 @@ class _Table:
         if not any(s.dealer for s in seats) and not all(places):
             self._dealer(rest, seats, hero)
         view.seats = seats
+
+    def _look_at_plate(self, seat: Seat) -> None:
+        """Lo que se ve alrededor de la placa sin leer nada: dos cartas claras boca abajo encima (sigue en la
+        mano; si se ha retirado se ve su avatar) y la barra verde del tiempo debajo (le toca)."""
+        b = seat.box
+        if b.w <= 0 or b.h <= 0 or seat.box is seat.regions.get("cards"):
+            return
+        if seat.stack == 0 or seat.bet > 0:
+            seat.in_hand = True  # all-in o con una apuesta delante: sigue en la mano aunque no se vean cartas
+        backs = _share(self.img, Box(b.x, round(b.y - 1.3 * b.h), b.w, round(1.05 * b.h)), _light)
+        if backs is not None and backs > 0.3:
+            seat.in_hand = True
+        elif seat.in_hand:
+            pass
+        elif backs is not None and backs < 0.08 and seat.in_hand is None:
+            seat.in_hand = False
+        bar = _share(self.img, Box(round(b.x - 0.2 * b.w), b.y + b.h, round(1.4 * b.w), round(0.7 * b.h)), _green)
+        seat.acting = bar is not None and bar > 0.12
 
     def _guess_cards(self, seats: list[Seat], fixed: list[SeatRegions], lacking: dict[int, Box]) -> None:
         """Con la mesa calibrada, las cartas de quien no tiene sitio para ellas se miran donde las tienen los

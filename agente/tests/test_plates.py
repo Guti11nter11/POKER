@@ -1,0 +1,43 @@
+"""Capturas reales de la mesa del usuario: cartas boca abajo, barra del turno y círculo naranja."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from farol.vision.profile import Profile
+from farol.vision.table import TableReader, _Table, pure_amount, without_orange
+from farol.vision.types import Box, Seat
+
+HERE = Path(__file__).parent / "capturas"
+# captura: (lo que debe quedar tras quitar el círculo, sigue en la mano, le toca)
+CASES = {
+    "rival_en_mano": (["taranto16", "256"], True, False),
+    "rival_retirado": (["Gabipapik", "1.184"], False, False),
+    "rival_sin_cartas": (["Gabipapik", "472"], None, True),
+    "rival_allin": (["David63P", "456", "0"], True, False),
+    "mi_placa_turno": (["10", "K", "Gutinter12", "436"], None, True),
+    "rival_con_dorsos": (["Gutinter12", "496"], None, True),
+}
+
+
+@pytest.fixture(scope="module")
+def reader():
+    return TableReader()
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_real_plates(reader, name):
+    texts_left, in_hand, acting = CASES[name]
+    img = np.asarray(Image.open(HERE / f"{name}.png").convert("RGB"))
+    big = np.asarray(Image.fromarray(img).resize((img.shape[1] * 3, img.shape[0] * 3)))
+    kept = without_orange(big, reader.texts.find(big))
+    assert [t.text for t in kept] == texts_left
+    name_t = next(t for t in kept if not t.text[0].isdigit() and len(t.text) > 2)
+    stack_t = next(t for t in kept if t.box.y > name_t.box.y and t.text[0].isdigit())
+    x0, y0 = min(name_t.box.x, stack_t.box.x), name_t.box.y
+    x1 = max(name_t.box.x + name_t.box.w, stack_t.box.x + stack_t.box.w)
+    seat = Seat(Box(x0, y0, x1 - x0, stack_t.box.y + stack_t.box.h - y0), stack=pure_amount(stack_t.text))
+    _Table(reader, big, (big.shape[1], big.shape[0]), Profile())._look_at_plate(seat)
+    assert (seat.in_hand, seat.acting) == (in_hand, acting)
