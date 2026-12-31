@@ -82,6 +82,8 @@ _AHEAD = re.compile(r"\b(?:any|cualquiera?|auto|automatico|automaticamente|siemp
 #: Lo que se escribe junto a un rival que ya no juega o que lo ha metido todo.
 _OUT = re.compile(r"^(?:fold(?:ed|s)?|retirad[oa]|se retira|no va|abandona|fuera|out)$")
 _ALL = re.compile(r"^(?:all ?in|todo|con todo|resto)\b")
+#: El cartel que pone la app encima de un jugador que se ha ido de la mesa (sigue sentado, pero no juega).
+_AWAY = re.compile(r"\b(?:salio de ?la ?mesa|salio|sitting out|sit ?out|sentado fuera|ausente|away)\b")
 _LINK = re.compile(r"(?:\s+(?:a|al|to|hasta|up to|de|por|by|min|max))+$")
 _POT = re.compile(r"\b(?:pot|bote|pozo|total)\b")
 _SIDE = re.compile(r"\b(?:side|lateral|secundario|paralelo)\b")
@@ -95,7 +97,8 @@ _NOT_NAMES = re.compile(
     r"partida|small blind|big blind|small|big|blind|ciega|ciega grande|ciega pequena|sb|bb|cg|cp|dealer|repartidor|"
     r"btn|pre ?flop|your turn|tu turno|te toca|posts?|to act|"
     r"flop|turn|river|showdown|winner|ganador|gana|min|max|speed|velocidad|table|mesa|time|tiempo|rake|empty|vacio|libre|"
-    r"sit here|sentarse|sientate|stack|fichas|chips|pasa|va|sube|no va|iguala|se retira|net|neto|history|historial|"
+    r"sit here|sentarse|sientate|salio de ?la ?mesa|salio|sitting out|sit ?out|sentado fuera|ausente|away|casino|"
+    r"stack|fichas|chips|pasa|va|sube|no va|iguala|se retira|net|neto|history|historial|"
     r"high card|(?:one |two )?pairs?|pair of \w+|three of a kind|straight|flush|full house|four of a kind|offsuit|"
     r"suited|(?:\w+ )?(?:wins?|won|lost|gana|pierde)|"
     r"straight flush|royal flush|carta alta|(?:dobles? )?parejas?|trio|escalera|color|full|poker|escalera de color|"
@@ -886,6 +889,21 @@ class _Table:
     # --- jugadores
 
     @staticmethod
+    def _name_words(found: list[SeenText], box: Box) -> list[SeenText]:
+        """Lo leído en la zona del nombre, sin el trozo de arriba de las fichas que asoma por debajo.
+
+        La zona se lee con un poco de margen, y de «2.269» puede colarse la parte de arriba de las últimas
+        cifras («69»), o por arriba el «10 %» de la mesa que enseña quién va ganando. Una cantidad que no va a
+        la altura del centro de la zona no es parte del nombre.
+        """
+        middle = box.y + box.h / 2
+        return [
+            t
+            for t in found
+            if not (pure_amount(t.text) is not None and abs(t.box.y + t.box.h / 2 - middle) > 0.15 * box.h)
+        ]
+
+    @staticmethod
     def _is_name(t: SeenText) -> bool:
         s = _plain(t.text)
         if sum(c.isalpha() for c in s) < 2 or len(s) > 22 or len(s.split()) > 3 or pure_amount(t.text) is not None:
@@ -1056,6 +1074,7 @@ class _Table:
         view, profile = self.view, self.profile
         seats: list[Seat] = []
         fixed: list[SeatRegions] = []
+        away: list[Box] = []
         for regions in profile.seats:
             areas = {f: self._area(r) for f, r in vars(regions).items() if r}
             if not areas:
@@ -1063,10 +1082,22 @@ class _Table:
             plate = [areas[f] for f in ("name", "stack") if f in areas]
             seat = Seat(_union(plate or list(areas.values())), regions={k: areas[k] for k in areas if k != "dealer"})
             if regions.name:
-                seat.name = " ".join(t.text for t in self._inside(regions.name)) or None
+                words = self._name_words(self._inside(regions.name), areas["name"])
+                if any(_AWAY.search(_plain(t.text)) for t in words):
+                    # El cartel «Salió de la mesa»: el jugador de esa placa no juega esta mano.
+                    away.append(_union([t.box for t in words if _AWAY.search(_plain(t.text))]))
+                    words = [t for t in words if not _AWAY.search(_plain(t.text))]
+                    if not words:
+                        continue  # una zona aprendida sobre el cartel: no es un asiento
+                    seat.in_hand = False
+                seat.name = " ".join(t.text for t in words) or None
             if regions.stack:
                 inside = self._inside(regions.stack)
-                seat.stack = (_first_amount(inside) or (None,))[0]
+                # La zona de las fichas puede pillar también el nombre, y de «Anemona69» salía 69: primero lo
+                # que es solo una cantidad, y nunca un texto que parezca un nombre.
+                numbers = [t for t in inside if pure_amount(t.text) is not None]
+                rest = [t for t in inside if not self._is_name(t) and (not seat.name or t.text not in seat.name)]
+                seat.stack = (_first_amount(numbers or rest) or (None,))[0]
                 if any(_OUT.match(_plain(t.text)) for t in inside):
                     seat.in_hand = False
                 elif seat.stack is None and any(_ALL.match(_plain(t.text)) for t in inside):
@@ -1083,6 +1114,11 @@ class _Table:
             seats.append(seat)
             fixed.append(regions)
 
+        for banner in away:
+            # El cartel va justo encima de la placa de quien se ha ido.
+            below = [s for s in seats if s.box.y + s.box.h / 2 > banner.y and _gap(s.box, banner)[0] < 0]
+            if below:
+                min(below, key=lambda s: s.box.y - banner.y).in_hand = False
         lacking = {i: s.box for i, (s, r) in enumerate(zip(seats, fixed)) if not r.cards and s.in_hand is None}
         if lacking and self.regional:
             self._guess_cards(seats, fixed, lacking)
@@ -1123,7 +1159,9 @@ class _Table:
         if self.regional:
             self._missing_bets(seats, fixed, hero)
             self._regional_dealer(seats, fixed, hero)
-            view.seats = seats
+            # En el orden en que corre el turno, no en el que se aprendieron (los que se sientan después van
+            # al final de la lista del perfil y desordenaban la mesa).
+            view.seats = self._clockwise(seats, stack or self.own)
             return
         used = [*hero, *(b for s in seats for b in s.regions.values())]
         rest = [t for t in texts if _plain(t.text) in _DEALER or all(_covered(t.box, b) < 0.6 for b in used)]
@@ -1131,7 +1169,7 @@ class _Table:
         places = [profile.hero_dealer, *(r.dealer for r in fixed)]
         if not any(s.dealer for s in seats) and not all(places):
             self._dealer(rest, seats, hero)
-        view.seats = seats
+        view.seats = self._clockwise(seats, stack or self.own)
 
     def _newcomers(self, seats: list[Seat]) -> list[Seat]:
         """Jugadores que no están en la mesa aprendida (se sentaron después). Se buscan en toda la imagen como
@@ -1148,7 +1186,9 @@ class _Table:
         for plate in self._plates(texts)[0]:
             if plate.chips is None or any(_covered(plate.box, b) > 0.3 or _covered(b, plate.box) > 0.3 for b in taken):
                 continue
-            seat = Seat(plate.box, plate.name.text, plate.chips, regions={"name": plate.name.box, "stack": plate.stack.box})
+            seat = Seat(
+                plate.box, plate.name.text, plate.chips, regions={"name": plate.name.box, "stack": plate.stack.box}
+            )
             self._look_at_plate(seat)
             k = len(out)
             view.learned[f"newseat.{k}.name"] = self.profile.to_region(plate.name.box, self.size, 0.3)
@@ -1175,7 +1215,13 @@ class _Table:
         looks = self.reader.back_looks
         like = min((float(np.abs(thumb - t).mean()) for t in looks), default=None) if thumb is not None else None
         cards = seat.regions.get("cards")
-        if seat.in_hand and cards and _covered(cards, above) > 0.5 and thumb is not None and (like is None or like > 0.04):
+        if (
+            seat.in_hand
+            and cards
+            and _covered(cards, above) > 0.5
+            and thumb is not None
+            and (like is None or like > 0.04)
+        ):
             # El detector ha visto sus cartas: así es el dorso en esta mesa (sea del color que sea).
             looks.append(thumb)
             del looks[:-6]
@@ -1409,6 +1455,9 @@ class _Table:
         """Ordena los rivales como corre el turno: del de la izquierda del héroe en adelante."""
         boxes = [s.box for s in seats] + ([hero] if hero else [])
         cx, cy = _center(_union(boxes)) if len(boxes) > 2 else self.middle
+        if len(self.profile.board) == 5:
+            # Con la mesa calibrada, el centro es el de las comunes: no se tuerce si hay sillas vacías a un lado.
+            cx, cy = _center(_union([self._area(r) for r in self.profile.board]))
 
         def angle(b: Box) -> float:
             x, y = _center(b)

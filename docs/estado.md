@@ -405,6 +405,24 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     mano»), y si la seguridad enseñada baja cuando Farol se lía. En la partida rápida los rivales no enseñan
     dorsos: ahí el seguidor depende de la barra y de las fichas.
 
+- **POKER 5 (31-dic, tarde):** quinta medición del usuario (398 min, versión V3): 164 turnos, 112 sin consejo
+  confirmado (52 «no se entendía la mano», 25 «no cuadra», 22 dudas, 12 lectura insegura). Capturas en
+  `docs/capturas/` (`fichas_miles_*`, `salio_de_la_mesa*`, `posiciones_*`). Tres fallos de la mesa calibrada,
+  arreglados (250 pruebas):
+  - **Orden de los asientos:** con perfil, `view.seats` iba en el orden del perfil (los que se sientan después
+    al final), no en el del turno. Ahora `_clockwise` desde tus fichas, con el centro en las comunes.
+  - **Fichas:** la zona de fichas pilla también el nombre y `_first_amount` cogía «Fermin05» → 5 y «Anemona69»
+    → 69. Ahora primero lo que es solo una cantidad, y nunca un texto con pinta de nombre.
+  - **Nombres:** la zona del nombre (leída con margen) cogía la parte de arriba de las fichas («dejota101101
+    69», «RMVie 15») o el «10 %» de quién va ganando. `_name_words` quita cantidades que no van a la altura
+    del centro de la zona.
+  - **«SALIÓ DE LA MESA»:** ya no vale como nombre (`_NOT_NAMES`, también «casino»). Una zona aprendida sobre
+    el cartel no es un asiento, y el jugador de la placa de debajo queda fuera de la mano (`_AWAY`).
+    Prueba con la captura limpia `tests/capturas/tema2_salio_mesa.png` y el perfil desordenado.
+  - **Falta:** volver a medir con «Volver a calibrar» y la mesa llena; mirar si «no se entendía la mano» baja.
+    Sin probar: un jugador que sale de la mesa con el cartel fuera de toda zona (Fermin05) sigue «en la mano»
+    si no hay dorsos que lo digan.
+
 ## Prioridades siguientes
 
 1. Crear la calibración guiada para esta aplicación privada y comprobar que el perfil se guarda y reutiliza.

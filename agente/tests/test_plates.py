@@ -9,9 +9,9 @@ from PIL import Image
 
 from farol.follower import Follower
 from farol.storage import Rivals
-from farol.vision.profile import Profile
+from farol.vision.profile import Profile, SeatRegions
 from farol.vision.table import TableReader, _Table, pure_amount, without_orange
-from farol.vision.types import Box, Seat
+from farol.vision.types import Box, Seat, SeenText
 
 HERE = Path(__file__).parent / "capturas"
 # captura: (lo que debe quedar tras quitar el círculo, sigue en la mano, le toca)
@@ -85,7 +85,6 @@ def test_tournament_end_of_hand(reader):
     assert [s.name for s in view.seats if s.in_hand] == ["ercasi14"]
     assert all(s.bet == 0 for s in view.seats)  # el círculo «50» de JOSEMONFOR no es una apuesta
     assert [s.name for s in view.seats if s.dealer] == ["ivanadrian82"]
-
 
 
 def test_waiting_for_a_rebuy(reader):
@@ -170,3 +169,38 @@ def test_hole_zone_that_no_longer_fits(reader):
     moved = TableReader().interpret(img, profile)
     assert moved.hole == ["Jc", "5h"]
     assert any("volver a calibrar" in p for p in moved.problems)
+
+
+def test_calibrated_seats_in_turn_order_and_left_the_table(reader):
+    """Mesa del torneo con dos jugadores que han salido de la mesa (cartel «SALIÓ DE LA MESA» encima de su
+    placa). El perfil del usuario tenía los asientos en otro orden (los que se sientan después van al final) y
+    una zona de nombre aprendida sobre el cartel: Farol dibujaba un rival «SALIÓ DELA…» de más y la mesa en
+    otro orden, y la mano no cuadraba."""
+    img = np.asarray(Image.open(HERE / "tema2_salio_mesa.png").convert("RGB"))
+    size = (img.shape[1], img.shape[0])
+    profile = Profile.from_view(reader.interpret(img), size, img)
+    # Lo que falta en esta captura (te has retirado y no te toca) se pone donde iría.
+    profile.hole = [(0.46, 0.75, 0.05, 0.1), (0.5, 0.75, 0.05, 0.1)]
+    profile.buttons = {"fold": (0.55, 0.88, 0.1, 0.05)}
+    profile.seats = profile.seats[2:] + profile.seats[:2]
+    banner = Profile.to_region(Box(670, 505, 120, 18), size, 0.3)
+    profile.seats.insert(1, SeatRegions(name=banner, stack=Profile.to_region(Box(690, 527, 70, 18), size, 0.4)))
+    profile.confirmed = True
+    view = TableReader().interpret(img, profile)
+    got = [(s.name, s.stack, s.in_hand) for s in view.seats]
+    assert [g[:2] for g in got] == [
+        ("carloscruzca", 31213),
+        ("Fermin05", 14945),
+        ("RMVie", 4572),
+        ("jmouton53", 0),
+        ("Anemona69", 7340),
+    ]
+    assert got[-1][2] is False  # Anemona69 se ha ido: no juega esta mano
+
+
+def test_stack_digits_are_not_part_of_the_name():
+    """Con la zona del nombre leída con margen, de «2.269» asomaba «69» y el rival se llamaba «dejota101101 69»."""
+    found = [SeenText("dejota101101", Box(10, 10, 80, 12), 0.9), SeenText("69", Box(60, 24, 14, 5), 0.8)]
+    assert [t.text for t in _Table._name_words(found, Box(5, 6, 90, 22))] == ["dejota101101"]
+    numeric = [SeenText("12345", Box(10, 10, 40, 12), 0.9)]
+    assert _Table._name_words(numeric, Box(5, 6, 90, 22)) == numeric
