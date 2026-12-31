@@ -355,17 +355,49 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
       claros (`light_backs`). Medido: dorso–dorso 0,02–0,06; dorso–avatar 0,26–0,33; avatar–avatar 0,06–0,12
       (por eso no vale comparar placas entre sí).
     - Apuesta de una cifra: hace falta leerla con seguridad > 0,8 (un «9» del dibujo de tu avatar, 0,31).
-  - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
+  - (Hecho en POKER 4, ver abajo.) Pendiente entonces: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
   - **Mano entera del torneo, paso a paso (31-dic, para POKER 4):** `agente/tests/capturas/tema2_mano_01.png`
     … `tema2_mano_09.png`, del reparto hasta que gana to_die4, y en `tema2_mano_completa.json` lo que debe
-    leerse en cada una (cartas, mesa, pozo, quién sigue, a quién le toca, apuestas, fichas). Aún no son
-    pruebas: el primer paso de POKER 4 es pasarlas por el lector, convertirlas en prueba y después pasar la
-    secuencia por el seguidor. Trampas apuntadas en el JSON: las antes (180) en el centro que no son de
-    nadie, acciones que pasan entre dos capturas (hay que deducirlas por las fichas), el rótulo «PASAR», y en
-    la última un «Pozo total» desfasado con la mano ya cobrada.
+    leerse en cada una (cartas, mesa, pozo, quién sigue, a quién le toca, apuestas, fichas). Trampas
+    apuntadas en el JSON: las antes (180) en el centro que no son de nadie, acciones que pasan entre dos
+    capturas (hay que deducirlas por las fichas), el rótulo «PASAR», y en la última un «Pozo total»
+    desfasado con la mano ya cobrada.
+- **POKER 4 (31-dic, el usuario pidió hacerlo todo en el mismo chat; 247 pruebas del programa, 57 del motor):**
+  - Lector: la insignia naranja «26» junto a tu avatar ya no es apuesta tuya (`without_orange`: con la caja
+    holgada una insignia baja a 0,195; las cantidades amarillas llegan a 0,14; umbral de 2–3 cifras 0,22 → 0,17).
+    «1.002» se leía «002»: en la imagen entera la búsqueda deja fuera el «1.» fino (`TextReader._lost_front`
+    vuelve a leer un poco más a la izquierda si lo leído empieza por un grupo entero de tres cifras y solo
+    acepta «cifras + punto/coma» pegadas delante; no se nota en el tiempo). Las 9 capturas son prueba
+    (`test_whole_tournament_hand`).
+  - Seguidor: usa la barra del turno (`_turn`): quien la tiene sigue en la mano y se le pasa al motor como
+    `to_act`. Si con ella no cuadra (la barra se queda un momento debajo del que acaba de jugar), se prueba
+    sin ella con coste 0,5 (más que suponer una retirada, 0,3). Sin tus cartas y con la barra en otro, tu
+    sitio pasa a «no se sabe» y el motor deduce si te retiraste (nadie llama a `acted()` al jugar de verdad;
+    antes el seguidor se paraba). Con un solo jugador con cartas la mano ha acabado: no se usa el rótulo del
+    bote ni las fichas (el ganador ya ha cobrado). Las 9 capturas seguidas reconstruyen la mano exacta,
+    incluida la apuesta de 300 del flop que no sale en ninguna (`test_follows_the_whole_tournament_hand`).
+  - Motor (`infer.rs`, `past_street`): en una ronda ya cerrada, a quien «no se sabe» si sigue se le hacía
+    pagar gratis lo que costaba seguir. Ahora, si sus propias fichas dicen que no lo puso, se retiró. Prueba
+    nueva con todos «no se sabe» (como el tema sin dorsos) mirando tras cada acción: 10 fallos de 70 266
+    (antes 695; los que quedan son pagar all-in con muy pocas fichas, que se confunde con retirarse dentro del
+    2 % de redondeo).
+  - Piloto: mientras juegan otros dice «Le toca a X. Esperando tu turno.» o «Te has retirado. Esperando la
+    mano siguiente.». La seguridad de la página es ahora la menor entre la lectura y lo bien que se entiende
+    la mano (`grasp`, de la duda del seguidor: 100 % hasta 0,35 y 10 % en `MAX_DOUBT`; 30 % si no cuadra o
+    no se ve a ningún rival con cartas; 50 % si aún no sabe qué hicieron antes que tú), con el motivo.
+  - Compilar el motor a WebAssembly desde la sesión en la nube: `static.rust-lang.org` está bloqueado, así
+    que no se puede instalar `rust-std` para wasm32. Se hizo con el código de la biblioteca estándar de GitHub
+    (rust-lang/rust en el commit de `rustc -vV` y su submódulo `library/backtrace`), copiado en
+    `$(rustc --print sysroot)/lib/rustlib/src/rust/library`, y
+    `RUSTC_BOOTSTRAP=1 cargo build --release -p farol-wasm --target wasm32-unknown-unknown -Zbuild-std=std,panic_abort`,
+    y después el `wasm-opt` del script. Todas las pruebas pasan con el nuevo `farol.wasm`.
+  - **Falta:** que el usuario juegue con `INICIAR.bat --tiempos` (primero en el torneo, que es donde se ven
+    los dorsos) y comparar con la cuarta medición: turnos sin consejo y por qué (sobre todo «no se entendía la
+    mano»), y si la seguridad enseñada baja cuando Farol se lía. En la partida rápida los rivales no enseñan
+    dorsos: ahí el seguidor depende de la barra y de las fichas.
 
 ## Prioridades siguientes
 
