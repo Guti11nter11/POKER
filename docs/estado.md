@@ -188,6 +188,10 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     bote van en céntimos y las fichas en euros, el seguidor lo mezcla todo: probable causa de «no se
     entendía la mano» y «no cuadra». Pregunta hecha al usuario: qué unidad es cada número.
   - También dice que en una resubida tardó mucho en darse cuenta y que «el capital» (fichas) a veces falla.
+- **Decidido con el usuario (31-dic):** la app del amigo puede enseñar las cantidades como «puntos» (un
+  solo número) o como «céntimos y €». En Farol habrá un ajuste que elige el usuario: «Fichas (puntos)» o
+  «Céntimos y euros». Él probará primero en puntos. Mientras aprende la mesa no hay botón para empezar de
+  cero (solo sale con la captura final): cerrar y abrir Farol lo reinicia; conviene añadir el botón.
 - **Siguiente pieza (POKER 3):** 1) que la calibración no se quede atascada en un rival sin nombre o
   fichas (un asiento que nunca se ve entero no debe impedir confirmar; ver `Profile.missing` y
   `_same_seat`, que no empareja asientos sin nombre ni fichas); 2) unidades: pasar todo a la misma
