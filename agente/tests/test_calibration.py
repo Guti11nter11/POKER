@@ -98,3 +98,22 @@ def test_only_a_confirmed_profile_is_used(tmp_path):
     assert _WithProfile(table.reader(), service).profile is None
     service.profile.confirmed = True
     assert _WithProfile(table.reader(), service).profile is service.profile
+
+
+def test_a_seat_never_seen_whole_does_not_block_forever(monkeypatch):
+    import farol.calibration as calibration
+
+    table = standard_table()
+    view = _read(table)
+    view.seats[2].name = view.seats[2].stack = None  # un rival tapado: nunca se ve entero
+    view.seats[2].regions.pop("name", None)
+    view.seats[2].regions.pop("stack", None)
+    monkeypatch.setattr(calibration, "PATIENCE", 3)
+    calibrator = Calibrator()
+    calibrator.offer(table.img, view)
+    assert not calibrator.ready and "el nombre o las fichas del rival 3" in calibrator.draft.missing()
+    calibrator.offer(table.img, view)
+    calibrator.offer(table.img, view)
+    assert calibrator.ready
+    proposal = calibrator.proposal()
+    assert len(proposal.seats) == 2 and not proposal.missing(every_seat=False)

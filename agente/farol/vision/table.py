@@ -11,7 +11,7 @@ import math
 import re
 import unicodedata
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from itertools import pairwise
 
@@ -20,7 +20,7 @@ import numpy as np
 from ..timing import clock
 from .cards import CardReader
 from .profile import Profile, Region, SeatRegions
-from .text import TextReader, find_amounts
+from .text import Bare, TextReader, find_amounts, money_mode, set_money
 from .types import Box, Button, Seat, SeenCard, SeenText, TableView
 
 # --- geometría ------------------------------------------------------------------------------------
@@ -217,6 +217,23 @@ def _pot_amount(t: SeenText) -> tuple[float, float] | None:
     return (after[0] if after else spans[-1][1]), t.score
 
 
+def _to_cents(view: TableView, bare: dict[str, int]) -> None:
+    """Pasa a céntimos los números solos según lo que son (fichas o apuestas)."""
+
+    def fix(value, kind):
+        return round(value * bare[kind], 2) if isinstance(value, Bare) else value
+
+    view.pot = fix(view.pot, "bet")
+    view.hero_stack = fix(view.hero_stack, "stack")
+    view.hero_bet = fix(view.hero_bet, "bet")
+    for seat in view.seats:
+        seat.stack = fix(seat.stack, "stack")
+        seat.bet = fix(seat.bet, "bet")
+    for key, button in view.buttons.items():
+        if isinstance(button.amount, Bare):
+            view.buttons[key] = replace(button, amount=fix(button.amount, "bet"))
+
+
 def _first_amount(texts: list[SeenText]) -> tuple[float, float] | None:
     """Primera cantidad de unos textos y la puntuación con la que se leyó."""
     for t in texts:
@@ -283,7 +300,24 @@ class TableReader:
         Con un perfil confirmado y completo solo se miran sus regiones: nunca toda la imagen.
         """
         height, width = img.shape[:2]
-        return _Table(self, img, (width, height), profile or Profile()).read()
+        table = _Table(self, img, (width, height), profile or Profile())
+        view = table.read()
+        if money_mode() == "centimos":
+            _to_cents(view, self.bare)
+            view.to_call = table._to_call()
+        return view
+
+    #: En el modo «céntimos y euros», qué son los números solos: 1 = céntimos, 100 = euros.
+    #: «stack» para las fichas; «bet» para apuestas, bote y botones.
+    bare = {"stack": 100, "bet": 1}
+
+    def set_money(self, mode: str, stack_euros: bool = True, bet_euros: bool = False) -> None:
+        """Cómo enseña la mesa las cantidades (ver Ajustes de la partida)."""
+        self.bare = {"stack": 100 if stack_euros else 1, "bet": 100 if bet_euros else 1}
+        if set_money(mode):
+            pure_amount.cache_clear()
+            read_label.cache_clear()
+            self._crops.clear()
 
     def texts_in(self, img: np.ndarray, box: Box) -> list[SeenText]:
         """Textos de un recorte. Si el recorte es idéntico a uno ya leído, se devuelve lo de entonces."""
@@ -315,7 +349,7 @@ class _Table:
         #: Las comunes están a medio salir o falta alguna por leer.
         self.torn = False
         #: Mesa calibrada y completa: se lee región por región y nunca toda la imagen.
-        self.regional = profile.confirmed and not profile.missing()
+        self.regional = profile.confirmed and not profile.missing(every_seat=False)
         self._marks: dict[Region, bool] = {}
         #: Apuestas que no salen igual al leerlas otra vez.
         self.unsure_bets: list[str] = []

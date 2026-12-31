@@ -91,6 +91,29 @@ def _clean(text: str) -> str:
     return re.sub(r"(?<![A-Za-z0-9])S(?=\d)", "$", s)
 
 
+class Bare(float):
+    """Una cantidad sin «c» ni «€» ni decimales, leída en el modo «céntimos y euros».
+
+    Aún no se sabe si son euros o céntimos: lo decide quien sabe qué es (fichas, apuesta o bote)."""
+
+
+#: Cómo enseña la mesa las cantidades: «puntos» (un solo número) o «centimos» (céntimos y euros).
+_MONEY = {"mode": "puntos"}
+
+
+def set_money(mode: str) -> bool:
+    """Cambia la forma de entender las cantidades. Devuelve si ha cambiado."""
+    mode = "centimos" if mode == "centimos" else "puntos"
+    if _MONEY["mode"] == mode:
+        return False
+    _MONEY["mode"] = mode
+    return True
+
+
+def money_mode() -> str:
+    return _MONEY["mode"]
+
+
 def find_amounts(text: str) -> list[tuple[float | None, int, int, str]]:
     """Cantidades de un texto: valor, dónde empieza, dónde acaba y unidad («BB» o vacío).
 
@@ -113,17 +136,32 @@ def find_amounts(text: str) -> list[tuple[float | None, int, int, str]]:
             value = None if value is None else round(value * _FACTOR.get(key, 1e6), 4)
             end += k.end()
             after = s[end:]
+        mark = ""
         if k := _UNIT.match(after):
             unit = "BB" if k[1].upper() in ("BB", "B8", "CG") else ""
-            if k[1] == "¢" and value is not None:
+            mark = k[1].lower()
+            if k[1] == "¢" and value is not None and _MONEY["mode"] == "puntos":
                 value = round(value / 100, 4)
             end += k.end()
         elif k := _CODE.match(after):
             end += k.end()
         elif re.match(r"[A-Za-zÀ-ÿ]", after):
             continue
+        if _MONEY["mode"] == "centimos" and value is not None and unit != "BB":
+            value = _in_cents(value, core, mark, before)
         out.append((value, start, end, unit))
     return out
+
+
+def _in_cents(value: float, core: str, mark: str, before: str) -> float:
+    """En el modo «céntimos y euros», todo pasa a céntimos: «4 c» son 4; «3,47 €» o «12,02» son 347 y 1202.
+
+    Un número solo («2», «73») se devuelve como `Bare`: aún no se sabe si son euros o céntimos."""
+    if mark in ("c", "¢"):
+        return float(value)
+    if mark in ("€", "eur", "euro", "euros") or before.rstrip().endswith("€") or re.search(r"[.,]\d{1,2}$", core):
+        return round(value * 100, 2)
+    return Bare(value)
 
 
 def parse_amount(text: str) -> float | None:

@@ -27,6 +27,11 @@ DEFAULTS: dict[str, Any] = {
     "style": {"risk": 0, "bluffs": 0, "hands": 0, "friends": "normales"},
     #: Medir cuánto tarda cada fase (se guarda en registro/tiempos.jsonl).
     "timing": False,
+    #: Cómo enseña la mesa las cantidades: «puntos» o «centimos» (céntimos y euros).
+    "money": "puntos",
+    #: En «centimos», qué son los números solos: en las fichas y en apuestas y bote.
+    "stack_euros": True,
+    "bet_euros": False,
 }
 HISTORY_LIMIT = 5000
 
@@ -70,6 +75,9 @@ def clean_settings(data: dict) -> dict:
             out["blinds"] = [small, big]
     out["style"] = _clean_style(data.get("style"))
     out["timing"] = data.get("timing") is True
+    out["money"] = "centimos" if data.get("money") == "centimos" else "puntos"
+    out["stack_euros"] = data.get("stack_euros") is not False
+    out["bet_euros"] = data.get("bet_euros") is True
     return out
 
 
@@ -299,7 +307,13 @@ class Service:
             from .vision.table import TableReader
 
             self._tools = TableReader(), self._load_brain()
+            self._set_money()
         return self._tools
+
+    def _set_money(self) -> None:
+        if self._tools is not None and hasattr(self._tools[0], "set_money"):
+            s = self.settings
+            self._tools[0].set_money(s["money"], s["stack_euros"], s["bet_euros"])
 
     def _load_profile(self) -> Profile:
         try:
@@ -311,6 +325,7 @@ class Service:
         o, s = pilot.options, self.settings
         o.blinds = tuple(s["blinds"]) if s["blinds"] else None
         o.style = dict(s["style"])
+        self._set_money()
         if s["timing"]:
             clock.turn_on(self.folder / "registro" / "tiempos.jsonl")
         elif clock.enabled:

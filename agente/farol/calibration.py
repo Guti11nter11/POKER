@@ -28,6 +28,10 @@ COLORS = {
 }
 
 
+# Lecturas buenas tras las que se acepta la mesa aunque algún rival no se haya visto entero.
+PATIENCE = 20
+
+
 class Calibrator:
     """Junta las lecturas buenas en un perfil propuesto. Seguro entre hilos."""
 
@@ -64,7 +68,9 @@ class Calibrator:
 
     @property
     def ready(self) -> bool:
-        return self.reads > 0 and not self.draft.missing()
+        if self.reads == 0 or self.draft.missing(every_seat=False):
+            return False
+        return self.reads >= PATIENCE or not self.draft.missing()
 
     def state(self, profile: Profile) -> dict:
         """Lo que la página enseña de la calibración."""
@@ -79,6 +85,8 @@ class Calibrator:
             if not self.ready:
                 return None
             out = Profile.from_dict(self.draft.to_dict())
+        # Un asiento del que no se sabe ni el nombre ni las fichas no sirve para leer: fuera.
+        out.seats = [s for s in out.seats if s.name is not None or s.stack is not None] or out.seats
         out.confirmed = True
         return out
 

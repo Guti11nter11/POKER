@@ -197,6 +197,18 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   `_same_seat`, que no empareja asientos sin nombre ni fichas); 2) unidades: pasar todo a la misma
   (céntimos «c», euros «€» o con coma) según la respuesta del usuario; 3) volver a medir. Después: paso 5
   (candado del historial), 6 y 8–9.
+- **POKER 3 (hecho, a falta de medir en la mesa real):**
+  - Unidades: Ajustes de la partida → «Unidades» con «Fichas (puntos)» (por defecto, no convierte nada) o
+    «Céntimos y euros» (ajuste `money`: `puntos` / `centimos`). En céntimos todo pasa a céntimos: «4 c» = 4,
+    «3,47 €» o «12,02» = 347 y 1202. Un número solo («2», «73», «☀ 2», «Bote 12») sale como `Bare`
+    (text.py) y se decide al final de la lectura (`_to_cents`, table.py) con dos ajustes: fichas sin marca
+    = euros (`stack_euros`, por defecto sí) y apuestas/bote/botones sin marca = céntimos (`bet_euros`, por
+    defecto no). Pendiente que el usuario confirme esas dos respuestas y si hay jugador debajo del recuadro
+    negro de arriba a la izquierda (se le preguntó; aún no ha contestado).
+  - Calibración: tras 20 lecturas buenas (`PATIENCE`, calibration.py) se acepta la mesa aunque algún rival
+    no se haya visto entero; los asientos sin nombre ni fichas se quitan del perfil. La lectura regional
+    usa `missing(every_seat=False)`. Botón «Empezar de cero» mientras aprende. 208 pruebas.
+  - Siguiente: el usuario vuelve a medir (en puntos primero). Después, paso 5, 6 y 8–9.
 
 ## Prioridades siguientes
 

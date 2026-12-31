@@ -62,8 +62,11 @@ class Profile:
 
     # --- qué falta
 
-    def missing(self) -> list[str]:
-        """Lo imprescindible que todavía no se sabe dónde está, dicho en llano. Vacía si está completo."""
+    def missing(self, every_seat: bool = True) -> list[str]:
+        """Lo imprescindible que todavía no se sabe dónde está, dicho en llano. Vacía si está completo.
+
+        Con `every_seat=False` no se exige el nombre y las fichas de cada rival: basta con que haya rivales.
+        Un asiento tapado o que nunca se ve entero no debe impedir usar la mesa."""
         out = []
         if len(self.hole) != 2:
             out.append("tus dos cartas")
@@ -77,7 +80,7 @@ class Profile:
             out.append("los botones de jugar")
         if not self.seats:
             out.append("los rivales")
-        for i, seat in enumerate(self.seats, 1):
+        for i, seat in enumerate(self.seats if every_seat else [], 1):
             if seat.name is None or seat.stack is None:
                 out.append(f"el nombre o las fichas del rival {i}")
         return out

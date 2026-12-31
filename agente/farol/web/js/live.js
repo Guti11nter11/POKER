@@ -391,7 +391,8 @@ export class Live {
         el('div', { class: 'pie' }, button('Volver a aprender', 'calibrar_otra'), button('Está bien', 'calibrar_ok', true)));
     } else {
       const missing = c.missing.length ? `Falta ver: ${c.missing.join(', ')}.` : 'Esperando una mano en la que se vea bien la mesa.';
-      paper.replaceChildren(title, el('p', {}, 'Aprendiendo tu mesa. Juega con normalidad: no tienes que hacer nada.'), el('p', { class: 'comentario' }, missing));
+      paper.replaceChildren(title, el('p', {}, 'Aprendiendo tu mesa. Juega con normalidad: no tienes que hacer nada.'), el('p', { class: 'comentario' }, missing),
+        el('div', { class: 'pie' }, button('Empezar de cero', 'calibrar_otra')));
     }
   }
 
@@ -430,6 +431,16 @@ export class Live {
       el('input', { type: 'text', inputmode: 'decimal', value: value ?? '', placeholder: hint, onchange: (e) => set(parseNumber(e.target.value)) }));
     const blinds = s.blinds ? [...s.blinds] : [null, null];
     let sound = store.get('directo.sonido', true);
+    const choice = (label, value, options, set) => el('label', { class: 'campo' }, el('span', {}, label),
+      el('select', { onchange: (e) => set(e.target.value) }, ...options.map(([v, text]) => el('option', { value: v, selected: v === value }, text))));
+    const money = (s) => {
+      const extra = el('div', { class: 'dos', hidden: s.money !== 'centimos' },
+        choice('Fichas sin «c» ni «€»', s.stack_euros === false ? 'c' : 'e', [['e', 'Euros'], ['c', 'Céntimos']], (v) => { s.stack_euros = v === 'e'; }),
+        choice('Apuestas y bote sin «c» ni «€»', s.bet_euros ? 'e' : 'c', [['e', 'Euros'], ['c', 'Céntimos']], (v) => { s.bet_euros = v === 'e'; }));
+      return el('fieldset', {}, el('legend', {}, 'Unidades'),
+        choice('Cómo salen las cantidades', s.money ?? 'puntos', [['puntos', 'Fichas (puntos)'], ['centimos', 'Céntimos y euros']], (v) => { s.money = v; extra.hidden = v !== 'centimos'; }),
+        el('p', { class: 'comentario' }, 'En «Céntimos y euros», «c» son céntimos y «€» o con coma son euros.'), extra);
+    };
     let voice = store.get('directo.voz', false);
 
     const form = el('form', { method: 'dialog', class: 'formulario' },
@@ -437,6 +448,7 @@ export class Live {
         el('div', { class: 'dos' }, number('Pequeña', blinds[0], 'Automática', (v) => { blinds[0] = v; }), number('Grande', blinds[1], 'Automática', (v) => { blinds[1] = v; }))),
       el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: voice, onchange: (e) => { voice = e.target.checked; } }), el('span', {}, 'Decirme la jugada en voz alta')),
       el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: sound, onchange: (e) => { sound = e.target.checked; } }), el('span', {}, 'Avisarme con un sonido si no ve bien la mesa')),
+      money(s),
       el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: !!s.timing, onchange: (e) => { s.timing = e.target.checked; } }), el('span', {}, 'Medir tiempos (para saber qué va lento)')),
       el('div', { class: 'pie' }, el('button', { type: 'submit', class: 'principal' }, 'Guardar')));
     form.addEventListener('submit', () => {
