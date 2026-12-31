@@ -189,3 +189,13 @@ def test_finds_out_the_blinds_by_itself(brain, follower, players):
             app.apply(action)
             follower.acted(action)
     assert follower.blinds == (app.sb, app.bb)
+
+
+def test_a_card_seen_twice_is_doubtful():
+    import pytest as _pytest
+
+    from farol.follower import Follower, Unsure
+    from farol.vision.types import TableView
+
+    with _pytest.raises(Unsure):
+        Follower(None, None).update(TableView(hole=["As", "Kd"], board=["As", "7c", "2h"]))

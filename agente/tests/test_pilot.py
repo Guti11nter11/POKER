@@ -222,3 +222,17 @@ def test_an_engine_error_while_pondering_does_not_stop_the_pilot():
     pilot.options = type("O", (), {"style": {}})()
     table = {"view": {"over": False, "players": [{"folded": False}]}, "hand": {}}
     assert pilot._ponder(table) is None
+
+
+def test_an_engine_error_while_drawing_the_table_does_not_stop_the_pilot():
+    from farol.brain import BrainError
+    from farol.pilot import Pilot
+
+    class Broken:
+        def view(self, hand):
+            raise BrainError("la carta As está repetida")
+
+    pilot = Pilot.__new__(Pilot)
+    pilot.brain = Broken()
+    pilot.follower = type("F", (), {"hand": {"x": 1}})()
+    assert pilot._table() is None

@@ -354,7 +354,13 @@ class Pilot:
     def _table(self) -> dict | None:
         """La mano tal como se entiende ahora, para dibujarla en la página."""
         hand = self.follower.hand
-        return {"hand": hand, "view": self.brain.view(hand)} if hand else None
+        if not hand:
+            return None
+        try:
+            return {"hand": hand, "view": self.brain.view(hand)}
+        except BrainError:
+            # Una mano mal reconstruida (una carta repetida, por ejemplo) no debe parar el piloto.
+            return None
 
     def _count_hand(self) -> None:
         """Al empezar otra mano, apunta cómo acabó la anterior."""

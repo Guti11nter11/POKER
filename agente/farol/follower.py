@@ -128,6 +128,10 @@ class Follower:
 
     def update(self, view: TableView) -> Situation | None:
         """Incorpora una lectura. Devuelve la situación si es el turno del héroe y todo cuadra."""
+        seen = [*view.hole, *view.board]
+        if len(set(seen)) != len(seen):
+            # La misma carta en dos sitios: alguna está mal leída (o es de otro jugador). Mejor no usarla.
+            raise Unsure("la misma carta sale dos veces")
         if self._is_new_hand(view):
             self.close()
             self._open(view)

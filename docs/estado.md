@@ -316,6 +316,13 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     se retiró (cada avatar es distinto); turno = franja nueva bajo una sola placa, comparando con las demás
     o con la lectura anterior; círculo = número corto en una caja casi cuadrada junto a la esquina de la
     placa. Pedir capturas enteras («Guardar captura») con otro tema.
+  - `calibracion_propuesta.png` (versión anterior a la del guardado solo): la propuesta estaba **mal**,
+    aprendida con el fallo de las cartas de un rival tomadas por las propias: cartas propias sobre J♣10♥
+    de josemanue71, «tus fichas» en su «0», Gutinter12 como rival con el círculo «100», Hsr14 sin cajas,
+    y cajas de carta verdes sueltas (arriba en el centro y sobre las fichas del bote). Al usuario: «Volver
+    a aprender» esta vez y bajar la versión nueva.
+  - Cierre: `BrainError: la carta As está repetida` en `Pilot._table` (`brain.view`). Arreglado: `_table`
+    devuelve `None`, y el seguidor da «duda» si la misma carta sale dos veces (224 pruebas).
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
