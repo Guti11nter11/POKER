@@ -277,7 +277,8 @@ def _share(img: np.ndarray, box: Box, test) -> float | None:
 def without_orange(img: np.ndarray, texts: list[SeenText]) -> list[SeenText]:
     """Quita el número de hasta tres cifras del círculo naranja de cada jugador: no son fichas ni apuestas.
 
-    Sus cifras son gruesas y naranjas: llenan más su caja que las fichas en amarillo («436»: 0,14; «14»: 0,34)."""
+    Sus cifras son gruesas y naranjas: llenan más su caja que las fichas en amarillo («436»: 0,14; «14»: 0,34).
+    Con la caja holgada, que coge también el aro del círculo, una insignia baja hasta 0,195 («26» del torneo)."""
 
     def badge(t: SeenText) -> bool:
         b, k = t.box, max(2, t.box.h // 6)
@@ -286,7 +287,7 @@ def without_orange(img: np.ndarray, texts: list[SeenText]) -> list[SeenText]:
         if not digits.isdigit() or len(digits) > 3:
             return False
         # Un «0» solo puede ser las fichas de quien va all-in (en amarillo: 0,20): se exige más naranja.
-        return (_share(img, inner, _orange) or 0) >= (0.27 if len(digits) == 1 else 0.22)
+        return (_share(img, inner, _orange) or 0) >= (0.27 if len(digits) == 1 else 0.17)
 
     return [t for t in texts if not badge(t)]
 

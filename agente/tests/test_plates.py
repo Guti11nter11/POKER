@@ -1,5 +1,6 @@
 """Capturas reales de la mesa del usuario: cartas boca abajo, barra del turno y círculo naranja."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -113,3 +114,21 @@ def test_tournament_flop(reader, name, turn):
     assert [s.name for s in view.seats if s.acting] == (["to_die4"] if not turn else [])
     if turn:
         assert view.buttons["bet"].amount == 200 and view.to_call == 0
+
+
+HAND = json.loads((HERE / "tema2_mano_completa.json").read_text(encoding="utf-8"))["frames"]
+
+
+@pytest.mark.parametrize("frame", HAND, ids=[f["file"][:-4] for f in HAND])
+def test_whole_tournament_hand(reader, frame):
+    """Una mano entera del torneo, captura a captura: lo apuntado en tema2_mano_completa.json."""
+    view = reader.interpret(np.asarray(Image.open(HERE / frame["file"]).convert("RGB")))
+    assert view.hole == frame["hole"] and view.board == frame["board"]
+    assert view.pot == frame.get("pot", frame.get("pot_label"))
+    assert view.my_turn is frame["my_turn"]
+    assert view.hero_stack == frame["hero_stack"] and view.hero_bet == frame["hero_bet"]  # la insignia «26» no
+    assert sorted(s.name[:4] for s in view.seats if s.in_hand) == sorted(frame["in_hand"])
+    assert [s.name[:4] for s in view.seats if s.acting] == frame["acting"]
+    assert {s.name[:4]: s.bet for s in view.seats if s.bet} == frame["bets"]  # «1.002», no «002»
+    stacks = {s.name[:4]: s.stack for s in view.seats}
+    assert all(stacks.get(n) == v for n, v in frame.get("stacks", {}).items())

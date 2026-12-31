@@ -41,6 +41,10 @@ _INSIDE = [
 _NUMBER = re.compile(r"[.,]?\d+(?:(?:[.,']|[.,'] (?=\d{3}(?!\d)|\d\d$)| (?=\d{3}(?!\d)))\d+)*")
 _SCALE = re.compile(r"\s?(KK|kk|[kKmMB](?![A-Za-z0-9])|mil(?:es)?\b|mill(?:\.|ones|ón)?(?![a-z]))")
 _FACTOR = {"KK": 1e6, "K": 1e3, "M": 1e6, "B": 1e9, "MIL": 1e3, "MILES": 1e3}
+#: Una cantidad que empieza por un grupo entero de tres cifras: puede que le falte el principio («002»).
+_FULL_GROUP = re.compile(r"\d{3}(?:[.,]\d{3})*(?:,\d{1,2})?")
+#: Lo que se le puede haber caído delante: de una a tres cifras con su punto o coma («1.», «12,»).
+_CUT_FRONT = re.compile(r"[1-9]\d{0,2}[.,]")
 #: Lo que puede ir pegado a un número sin que deje de ser una cantidad.
 _UNIT = re.compile(
     r"\s?(BB|bb|B8|CG|cg|SB|sb|chips?|fichas?|pts|puntos|eur(?:os)?|usd|[€$£¥¢cS])(?![A-Za-zÀ-ÿ])", re.IGNORECASE
@@ -309,11 +313,37 @@ class TextReader:
                 boxes[i], lines[i] = parts[0], again[0]
                 boxes += parts[1:]
                 lines += again[1:]
+        self._lost_front(img, boxes, lines)
         found = []
         for (x0, y0, x1, y1), line in zip(boxes, lines):
             if line.text and line.score >= 0.3:
                 found.append(SeenText(line.text, Box(x0 + ox, y0 + oy, x1 - x0, y1 - y0), line.score))
         return sorted(found, key=lambda t: (t.box.y, t.box.x))
+
+    def _lost_front(self, img: np.ndarray, boxes: list[tuple[int, int, int, int]], lines: list[_Line]) -> None:
+        """Devuelve el principio que se le escapa a la búsqueda en una cantidad con punto de miles.
+
+        En la imagen entera el «1.» fino de «1.002» se queda fuera de la caja y se lee «002». Si lo leído
+        empieza por un grupo entero de tres cifras, se vuelve a leer con un poco más a la izquierda, y solo se
+        acepta si aparecen pegadas delante unas cifras con su punto o coma («1.» + «002»).
+        """
+        suspects = [i for i, line in enumerate(lines) if _FULL_GROUP.fullmatch(line.text) and line.score >= 0.6]
+        if not suspects:
+            return
+        wider = []
+        for i in suspects:
+            x0, y0, x1, y1 = boxes[i]
+            wider.append((max(0, x0 - round(1.6 * (y1 - y0))), y0, x1, y1))
+        for i, box, again in zip(suspects, wider, self._recognize(img, wider)):
+            old, new = lines[i].text, again.text
+            front = new[: len(new) - len(old)]
+            if not (new.endswith(old) and _CUT_FRONT.fullmatch(front) and again.score >= 0.6):
+                continue
+            solid = [k for k, c in enumerate(again.letters) if c != " "]
+            steps = [again.at[b] - again.at[a] for a, b in pairwise(solid)]
+            step = sorted(steps)[len(steps) // 2] if steps else 0.0
+            x0 = box[0] + max(0, round((again.at[solid[0]] - 0.8 * step) * (box[2] - box[0])))
+            boxes[i], lines[i] = (min(x0, boxes[i][0]), *box[1:]), again
 
     @staticmethod
     def _around_icon(box: tuple[int, int, int, int], line: _Line) -> list[tuple[int, int, int, int]]:
