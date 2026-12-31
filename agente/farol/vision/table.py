@@ -83,7 +83,7 @@ _AHEAD = re.compile(r"\b(?:any|cualquiera?|auto|automatico|automaticamente|siemp
 _OUT = re.compile(r"^(?:fold(?:ed|s)?|retirad[oa]|se retira|no va|abandona|fuera|out)$")
 _ALL = re.compile(r"^(?:all ?in|todo|con todo|resto)\b")
 #: El cartel que pone la app encima de un jugador que se ha ido de la mesa (sigue sentado, pero no juega).
-_AWAY = re.compile(r"\b(?:salio de ?la ?mesa|salio|sitting out|sit ?out|sentado fuera|ausente|away)\b")
+_AWAY = re.compile(r"\b(?:salio ?de ?la(?: ?mesa)?|salio|sitting out|sit ?out|sentado fuera|ausente|away)\b")
 _LINK = re.compile(r"(?:\s+(?:a|al|to|hasta|up to|de|por|by|min|max))+$")
 _POT = re.compile(r"\b(?:pot|bote|pozo|total)\b")
 _SIDE = re.compile(r"\b(?:side|lateral|secundario|paralelo)\b")
@@ -97,12 +97,17 @@ _NOT_NAMES = re.compile(
     r"partida|small blind|big blind|small|big|blind|ciega|ciega grande|ciega pequena|sb|bb|cg|cp|dealer|repartidor|"
     r"btn|pre ?flop|your turn|tu turno|te toca|posts?|to act|"
     r"flop|turn|river|showdown|winner|ganador|gana|min|max|speed|velocidad|table|mesa|time|tiempo|rake|empty|vacio|libre|"
-    r"sit here|sentarse|sientate|salio de ?la ?mesa|salio|sitting out|sit ?out|sentado fuera|ausente|away|casino|"
+    r"sit here|sentarse|sientate|salio ?de ?la(?: ?mesa)?|salio|sitting out|sit ?out|sentado fuera|ausente|away|casino|"
     r"stack|fichas|chips|pasa|va|sube|no va|iguala|se retira|net|neto|history|historial|"
     r"high card|(?:one |two )?pairs?|pair of \w+|three of a kind|straight|flush|full house|four of a kind|offsuit|"
     r"suited|(?:\w+ )?(?:wins?|won|lost|gana|pierde)|"
     r"straight flush|royal flush|carta alta|(?:dobles? )?parejas?|trio|escalera|color|full|poker|escalera de color|"
     r"(?:you |tu )?(?:lose|ganas|has ganado|pierdes))$"
+)
+#: Los rótulos del recuadro de datos de un torneo: nada de lo que va en él es de un jugador.
+_PANEL = re.compile(
+    r"^(?:nivel actual|posiciones pagadas|plazas pagadas|stack (?:medio|promedio)|(?:menor|mayor) stack|"
+    r"mi posicion|jugadores restantes|average stack|current level|my position|places paid|paid places)\b"
 )
 #: Lo que pone la app en el sitio propio.
 _ME = re.compile(r"\b(?:you|your|yo|tu|tus|mi|mis|my|me|hero|usted)\b")
@@ -377,6 +382,8 @@ class TableReader:
         self.light_backs = False
         #: Mano (cartas propias) en la que ya se buscaron jugadores nuevos en toda la imagen.
         self.plates_seen: tuple[str, ...] | None = None
+        #: El recuadro de datos del torneo («Nivel actual», «Mi posición»…), visto en la última lectura entera.
+        self.panel: Box | None = None
 
     def interpret(self, img: np.ndarray, profile: Profile | None = None) -> TableView:
         """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte.
@@ -402,6 +409,21 @@ class TableReader:
             pure_amount.cache_clear()
             read_label.cache_clear()
             self._crops.clear()
+
+    def without_panel(self, texts: list[SeenText]) -> list[SeenText]:
+        """Quita el recuadro de datos del torneo: de «Mi posición: 7/11» salían fichas de 11 y apuestas de 7,
+        y de «Menor stack: 4.955» un asiento de más. Se reconoce en una lectura de toda la imagen por sus
+        rótulos (hacen falta dos) y llega hasta las cifras que van a su derecha. Se recuerda para las lecturas
+        por zonas."""
+        labels = [t for t in texts if _PANEL.match(_plain(t.text))]
+        self.panel = None
+        if len(labels) >= 2:
+            box, line = _union([t.box for t in labels]), max(t.box.h for t in labels)
+            wide = max(t.box.w for t in labels)
+            self.panel = Box(box.x - line // 2, box.y - line // 2, box.w + round(0.6 * wide) + line, box.h + line)
+        if self.panel is None:
+            return texts
+        return [t for t in texts if not _within(_center(t.box), self.panel)]
 
     def texts_in(self, img: np.ndarray, box: Box) -> list[SeenText]:
         """Textos de un recorte. Si el recorte es idéntico a uno ya leído, se devuelve lo de entonces."""
@@ -456,7 +478,7 @@ class _Table:
             view.cards = list(self._everywhere[0])
         if not self.regional:
             with clock.phase("texto_global"):
-                view.texts = without_orange(self.img, self.reader.texts.find(self.img))
+                view.texts = self.reader.without_panel(without_orange(self.img, self.reader.texts.find(self.img)))
         faces = [c for c in view.cards if c.code != "??"]
         backs = [c for c in view.cards if c.code == "??"]
         self._find_board(faces)
@@ -499,6 +521,8 @@ class _Table:
             # luego «16,50») se saldría de la región y se leería cortada. Vale lo que caiga sobre todo dentro.
             near = self._read_area(_grow(box, box.h, 0.15 * box.h))
             found = [t for t in near if _covered(t.box, box) > 0.5 or _within(_center(t.box), box)]
+            if (panel := self.reader.panel) is not None:
+                found = [t for t in found if not _within(_center(t.box), panel)]
             self.view.seen[region] = (" ".join(t.text for t in found), [t.box for t in found])
             return found
         found = [t for t in self.view.texts if _covered(t.box, box) > 0.6]
@@ -897,11 +921,46 @@ class _Table:
         la altura del centro de la zona no es parte del nombre.
         """
         middle = box.y + box.h / 2
-        return [
+        found = [
             t
             for t in found
             if not (pure_amount(t.text) is not None and abs(t.box.y + t.box.h / 2 - middle) > 0.15 * box.h)
         ]
+        # Lo que asoma de las fichas no siempre se lee como cifras («10.054» salía «1O.oE4» y «5.880», «E 880»),
+        # ni lo de arriba (el dorso de las cartas salía «X0»). El nombre es un solo renglón: el que va más
+        # cerca del centro de la zona. Lo que no está a su altura se deja fuera.
+        if len(found) < 2:
+            return found
+        names = [t for t in found if pure_amount(t.text) is None] or found
+        line = min(names, key=lambda t: (abs(t.box.y + t.box.h / 2 - middle), -t.box.h))
+        level = line.box.y + line.box.h / 2
+        return [t for t in found if abs(t.box.y + t.box.h / 2 - level) <= 0.5 * line.box.h]
+
+    @staticmethod
+    def _badge(t: SeenText, plate: Box) -> bool:
+        """El círculo con el nivel de cada jugador («23», «62»), pegado a una esquina de arriba de su placa.
+        Casi siempre lo quita su color (`without_orange`), pero en una captura con menos calidad el dorado no
+        llega y salían apuestas de 23 con la ciega grande a 1.000. Ninguna apuesta va justo en esa esquina."""
+        digits = t.text.strip()
+        if not digits.isdigit() or len(digits) > 3:
+            return False
+        x, y = _center(t.box)
+        side = min(abs(x - plate.x), abs(x - plate.x - plate.w))
+        # La placa leída va justo por el nombre y las fichas: con un nombre corto («RMVie») queda más estrecha
+        # que la de verdad y el círculo se ve algo más lejos de su esquina.
+        return abs(y - plate.y) <= t.box.h and side <= 1.5 * t.box.w
+
+    def _stack_in(self, inside: list[SeenText], box: Box, name: str | None = None) -> float | None:
+        """Las fichas de una zona fija. La zona puede pillar también el nombre, y de «Anemona69» salía 69:
+        primero lo que es solo una cantidad (la más cerca del centro de la zona), y nunca un texto con pinta de
+        nombre."""
+        middle = _center(box)
+        numbers = sorted(
+            (t for t in inside if pure_amount(t.text) is not None),
+            key=lambda t: math.dist(_center(t.box), middle),
+        )
+        rest = [t for t in inside if not self._is_name(t) and (not name or t.text not in name)]
+        return (_first_amount(numbers or rest) or (None,))[0]
 
     @staticmethod
     def _is_name(t: SeenText) -> bool:
@@ -1093,19 +1152,14 @@ class _Table:
                 seat.name = " ".join(t.text for t in words) or None
             if regions.stack:
                 inside = self._inside(regions.stack)
-                # La zona de las fichas puede pillar también el nombre, y de «Anemona69» salía 69: primero lo
-                # que es solo una cantidad, y nunca un texto que parezca un nombre.
-                numbers = [t for t in inside if pure_amount(t.text) is not None]
-                rest = [t for t in inside if not self._is_name(t) and (not seat.name or t.text not in seat.name)]
-                seat.stack = (_first_amount(numbers or rest) or (None,))[0]
+                seat.stack = self._stack_in(inside, areas["stack"], seat.name)
                 if any(_OUT.match(_plain(t.text)) for t in inside):
                     seat.in_hand = False
                 elif seat.stack is None and any(_ALL.match(_plain(t.text)) for t in inside):
                     seat.stack = 0.0
             if regions.bet:
-                seat.bet = self._bet(
-                    self._inside(regions.bet), areas["bet"], f"la apuesta de {seat.name or 'un rival'}"
-                )
+                found = [t for t in self._inside(regions.bet) if not self._badge(t, seat.box)]
+                seat.bet = self._bet(found, areas["bet"], f"la apuesta de {seat.name or 'un rival'}")
             if regions.cards and seat.in_hand is None:
                 seat.in_hand = self._card(self.img, areas["cards"]) is not None
             if regions.dealer and self._marked(regions.dealer):
@@ -1179,7 +1233,7 @@ class _Table:
             return []
         self.reader.plates_seen = hand
         with clock.phase("buscar_jugadores"):
-            texts = without_orange(self.img, self.reader.texts.find(self.img))
+            texts = self.reader.without_panel(without_orange(self.img, self.reader.texts.find(self.img)))
         mine = [self._area(self.profile.hero_stack)] if self.profile.hero_stack else []
         taken = [b for s in seats for b in s.regions.values()] + mine + [s.box for s in seats]
         out = []
@@ -1287,7 +1341,8 @@ class _Table:
         view, profile = self.view, self.profile
         if profile.hero_stack:
             view.regions["hero_stack"] = [self._area(profile.hero_stack)]
-            view.hero_stack = (_first_amount(self._inside(profile.hero_stack)) or (None,))[0]
+            # Igual que en los rivales: de «Gutinter12» (leído «GutinterT2») salía 2 y la página ponía «Tú 12».
+            view.hero_stack = self._stack_in(self._inside(profile.hero_stack), self._area(profile.hero_stack))
         if profile.hero_bet:
             view.regions["hero_bet"] = [self._area(profile.hero_bet)]
             view.hero_bet = self._bet(self._inside(profile.hero_bet), self._area(profile.hero_bet), "tu apuesta")
@@ -1347,6 +1402,8 @@ class _Table:
             i = self._nearest(t.box, areas, hero, 0.10 * self.size[0])
             # Lo apostado se pone hacia el centro; lo que queda más afuera es otra cosa (la casilla de apostar).
             if i is None or not self._inwards(t.box, areas[i] if i >= 0 else hero):
+                continue
+            if i >= 0 and self._badge(t, seats[i].box):
                 continue
             if i < 0 and not self.view.hero_bet:
                 self.view.hero_bet = value

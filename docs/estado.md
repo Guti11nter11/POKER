@@ -423,6 +423,24 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     Sin probar: un jugador que sale de la mesa con el cartel fuera de toda zona (Fermin05) sigue «en la mano»
     si no hay dorsos que lo digan.
 
+- **POKER 6 (31-dic, 17:30):** sexta medición (V4; `tiempos.jsonl` se acumula: 435 min en total, 37 más que la
+  quinta): 48 turnos nuevos, 41 sin consejo confirmado (25 «no se entendía la mano»). En la página salían
+  Fermin05 con 11/13/14 (el «7/11» de «Mi posición»), apuestas de 7 y 11, «Tú 12» y nombres con restos de las
+  fichas. Con tres capturas del torneo (`tests/capturas/tema2_datos_torneo_*.png`, recortadas de las del
+  usuario) y un perfil aprendido de ellas se reproducía casi todo con a0575f1. Arreglado (252 pruebas):
+  - **Recuadro de datos del torneo** (`without_panel`, `_PANEL`): con dos rótulos («Nivel actual», «Mi
+    posición»…) en una lectura entera se quita el recuadro hasta sus cifras y se recuerda para las zonas.
+  - **Tus fichas con perfil** (`_stack_in`, también para rivales): de «GutinterT2» salía 2. Ahora primero lo
+    que es solo cantidad, la más cerca del centro de la zona, y nunca algo con pinta de nombre.
+  - **Nombre de un solo renglón** (`_name_words`): «chimy36 1O.oE4», «Anemona69 E 880», «X0 chimy36».
+  - **«SALIÓDELAMESA» sin espacios** ya es el cartel (`_AWAY` y `_NOT_NAMES`).
+  - **Círculo del nivel no es apuesta** (`_badge`): en estas capturas el dorado no llega al umbral de
+    `without_orange` y salían apuestas de 23, 25, 48, 53 y 62; por eso el perfil aprendía la zona de la
+    apuesta encima del círculo y no veía la de 2.200 de Gafitasmith. Un número de hasta 3 cifras en una
+    esquina de arriba de la placa no es apuesta.
+  - **Falta:** que el usuario pulse «Volver a calibrar» (su mesa.json tiene zonas aprendidas con esos fallos),
+    borre o renombre `tiempos.jsonl` y vuelva a medir. Sin tocar: «Carta alta: Rey» tapando tus fichas.
+
 ## Prioridades siguientes
 
 1. Crear la calibración guiada para esta aplicación privada y comprobar que el perfil se guarda y reutiliza.

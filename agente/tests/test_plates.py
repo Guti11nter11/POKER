@@ -204,3 +204,81 @@ def test_stack_digits_are_not_part_of_the_name():
     assert [t.text for t in _Table._name_words(found, Box(5, 6, 90, 22))] == ["dejota101101"]
     numeric = [SeenText("12345", Box(10, 10, 40, 12), 0.9)]
     assert _Table._name_words(numeric, Box(5, 6, 90, 22)) == numeric
+
+
+# Tres capturas del torneo (31-dic) con el recuadro de datos arriba a la izquierda («Mi posición: 7/11»): lo que
+# debe leerse de cada rival (fichas, apuesta), tus fichas y tus cartas.
+TOURNAMENT_DATA = {
+    "tema2_datos_torneo_1.png": (
+        ["9d", "7d"],
+        9320,
+        {
+            "chimy36": (10054, 0),
+            "Gafitasmith": (24872, 2200),
+            "carloscruzca": (23678, 0),
+            "Fermin05": (9785, 0),
+            "Anemona69": (4330, 500),
+        },
+    ),
+    "tema2_datos_torneo_2.png": (
+        ["2h", "2s"],
+        11445,
+        {
+            "chimy36": (6679, 1000),
+            "Gafitasmith": (23697, 0),
+            "carloscruzca": (21928, 1000),
+            "Fermin05": (11910, 0),
+            "RMVie": (6107, 0),
+            "Anemona69": (6455, 0),
+        },
+    ),
+    "tema2_datos_torneo_3.png": (
+        ["Qd", "8s"],
+        7870,
+        {
+            "chimy36": (8204, 0),
+            "Gafitasmith": (19522, 0),
+            "carloscruzca": (27453, 0),
+            "Fermin05": (13635, 0),
+            "RMVie": (4732, 0),
+            "Anemona69": (5880, 0),
+        },
+    ),
+}
+
+
+def _seen(view):
+    return view.hole, view.hero_stack, {s.name: (s.stack, s.bet) for s in view.seats}
+
+
+def test_tournament_data_box_badges_and_names(reader):
+    """Sin perfil y con el perfil aprendido de las tres: el recuadro de datos no da fichas ni asientos («7/11»,
+    «Menor stack: 4.955»), el círculo del nivel («23», «25», «48») no es una apuesta, «SALIÓDELAMESA» sin
+    espacios no es un rival, lo que asoma de las fichas («1O.oE4») no se pega al nombre y tus fichas no salen de
+    tu nombre («Gutinter12» → 12)."""
+    imgs = {n: np.asarray(Image.open(HERE / n).convert("RGB")) for n in TOURNAMENT_DATA}
+    profile = None
+    for name, img in imgs.items():
+        view = reader.interpret(img)
+        hole, stack, rivals = TOURNAMENT_DATA[name]
+        assert _seen(view) == (hole, stack, rivals), name
+        learned = Profile.from_view(view, (img.shape[1], img.shape[0]), img)
+        if profile is None:
+            profile = learned
+        else:
+            profile.merge(learned)
+    profile.confirmed = True
+    calibrated = TableReader()
+    for name, img in imgs.items():
+        assert _seen(calibrated.interpret(img, profile)) == TOURNAMENT_DATA[name], name
+
+
+def test_name_is_one_line_and_left_the_table_without_spaces():
+    found = [
+        SeenText("X0", Box(20, 2, 14, 8), 0.6),
+        SeenText("chimy36", Box(10, 10, 50, 16), 0.9),
+        SeenText("1O.oE4", Box(12, 24, 40, 8), 0.5),
+    ]
+    assert [t.text for t in _Table._name_words(found, Box(5, 6, 60, 24))] == ["chimy36"]
+    assert not _Table._is_name(SeenText("SALIÓDELAMESA", Box(0, 0, 90, 14), 0.9))
+    assert not _Table._is_name(SeenText("SALIÓDELA MESA", Box(0, 0, 90, 14), 0.9))
