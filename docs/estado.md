@@ -254,6 +254,11 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     un jugador que se sienta después de calibrar (o un asiento quitado por `PATIENCE`) no se ve nunca.
     Al usuario se le dijo que pulse «Volver a calibrar» con la mesa llena. **Para POKER 4:** buscar placas
     nuevas en toda la imagen como mucho una vez por mano, fuera de tu turno, y añadirlas al perfil.
+  - `cartas_fantasma.png` (vista en directo de la página): dos recuadros blancos de carta con «6♠» y «4♠»
+    encima de un trozo de tapete vacío junto al borde verde de la mesa. Farol cree ver dos cartas boca
+    arriba donde no hay nada (carta mal leída, o zona de cartas mal aprendida para un asiento con
+    `_guess_cards`). Pendiente: saber junto a qué asiento está; exigir más seguridad a una carta que cae
+    fuera de las zonas de mano, mesa y asientos.
   - Falta para POKER 4: usar `acting` en el seguidor y el piloto; que la confianza enseñada baje cuando el
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
