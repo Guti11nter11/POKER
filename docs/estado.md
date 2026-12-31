@@ -359,6 +359,13 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     seguidor duda; volver a medir. Conclusión: en esta app los rivales no enseñan dorsos, y Farol los da por fuera de
     la mano («no veo a ningún rival con cartas»). Hay que saber quién sigue por otra vía: nombre y fichas a
     la vista, apuestas, y cómo se ve un rival retirado (pendiente de captura).
+  - **Mano entera del torneo, paso a paso (31-dic, para POKER 4):** `agente/tests/capturas/tema2_mano_01.png`
+    … `tema2_mano_09.png`, del reparto hasta que gana to_die4, y en `tema2_mano_completa.json` lo que debe
+    leerse en cada una (cartas, mesa, pozo, quién sigue, a quién le toca, apuestas, fichas). Aún no son
+    pruebas: el primer paso de POKER 4 es pasarlas por el lector, convertirlas en prueba y después pasar la
+    secuencia por el seguidor. Trampas apuntadas en el JSON: las antes (180) en el centro que no son de
+    nadie, acciones que pasan entre dos capturas (hay que deducirlas por las fichas), el rótulo «PASAR», y en
+    la última un «Pozo total» desfasado con la mano ya cobrada.
 
 ## Prioridades siguientes
 

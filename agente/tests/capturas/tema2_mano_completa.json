@@ -1,0 +1,67 @@
+{
+  "_nota": "Una mano entera del torneo (tema2), capturada paso a paso por el usuario el 31-dic. Lo que debe leer Farol en cada captura. Nombres por sus 4 primeras letras, como en test_plates.py. Botón D: Dav288; ciega pequeña JOSEMONFOR (150), grande to_die4 (300). Los 180 del centro en la 01 y la 02 son las antes ya en el bote: no son apuesta de ercasi14. Entre la 04 y la 05 faltan acciones sin capturar (Dav288 apuesta 300 en el flop y pagan los dos): el seguidor tiene que deducirlas por las fichas. En la 09 el rótulo dice «Pozo total: 2.130» pero la mano ya ha acabado y to_die4 ya ha cobrado 3.132: ese rótulo no vale. El rótulo bajo tu placa («Carta alta: Jota», «Una pareja: Cuatros») sigue aunque te hayas retirado.",
+  "frames": [
+    {
+      "file": "tema2_mano_01.png", "clock": "03:21", "street": "preflop",
+      "hole": ["Jc", "5h"], "board": [], "pot": 630, "my_turn": true, "hero_stack": 2539, "hero_bet": 0,
+      "to_call": 300, "buttons": {"fold": null, "call": 300, "raise": 600},
+      "in_hand": ["Dav2", "JOSE", "bres", "erca", "to_d"], "acting": [],
+      "bets": {"JOSE": 150, "to_d": 300},
+      "stacks": {"Dav2": 11020, "bres": 8896, "JOSE": 1936, "erca": 3616, "to_d": 5430},
+      "nota": "JOSEMONFOR tiene «SALIÓ DE LA MESA» pero le han repartido y ha puesto la ciega pequeña."
+    },
+    {
+      "file": "tema2_mano_02.png", "clock": "03:13", "street": "preflop",
+      "hole": [], "board": [], "pot": 630, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "JOSE", "bres", "erca", "to_d"], "acting": ["erca"],
+      "bets": {"JOSE": 150, "to_d": 300},
+      "nota": "Te has retirado: tu placa enseña la cebra."
+    },
+    {
+      "file": "tema2_mano_03.png", "clock": "02:58", "street": "flop",
+      "hole": [], "board": ["6d", "4d", "7c"], "pot": 1230, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "bres", "to_d"], "acting": ["to_d"], "bets": {},
+      "stacks": {"Dav2": 10720, "bres": 8596, "JOSE": 1936, "erca": 3616, "to_d": 5430},
+      "nota": "Preflop: brestru y Dav288 pagan 300, to_die4 pasa; JOSEMONFOR y ercasi14 retirados (ercasi14 ahora también «SALIÓ DE LA MESA»)."
+    },
+    {
+      "file": "tema2_mano_04.png", "clock": "02:52", "street": "flop",
+      "hole": [], "board": ["6d", "4d", "7c"], "pot": 1230, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "bres", "to_d"], "acting": ["Dav2"], "bets": {},
+      "nota": "brestru lleva el rótulo «PASAR» encima de sus cartas (to_die4 ya pasó, sin rótulo)."
+    },
+    {
+      "file": "tema2_mano_05.png", "clock": "02:44", "street": "turn",
+      "hole": [], "board": ["6d", "4d", "7c", "4s"], "pot": 2130, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "bres", "to_d"], "acting": ["to_d"], "bets": {},
+      "stacks": {"Dav2": 10420, "bres": 8296, "to_d": 5130},
+      "nota": "Acciones sin capturar: Dav288 apostó 300 en el flop y pagaron to_die4 y brestru (los tres bajan 300)."
+    },
+    {
+      "file": "tema2_mano_06.png", "clock": "02:35", "street": "turn",
+      "hole": [], "board": ["6d", "4d", "7c", "4s"], "pot": 2130, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "bres", "to_d"], "acting": ["Dav2"], "bets": {},
+      "nota": "to_die4 y brestru han pasado."
+    },
+    {
+      "file": "tema2_mano_07.png", "clock": "02:26", "street": "river",
+      "hole": [], "board": ["6d", "4d", "7c", "4s", "Qc"], "pot": 2130, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "bres", "to_d"], "acting": ["to_d"], "bets": {},
+      "nota": "En el turn pasaron los tres."
+    },
+    {
+      "file": "tema2_mano_08.png", "clock": "02:21", "street": "river",
+      "hole": [], "board": ["6d", "4d", "7c", "4s", "Qc"], "pot": 3132, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["Dav2", "to_d"], "acting": ["Dav2"], "bets": {"to_d": 1002},
+      "stacks": {"Dav2": 10420, "bres": 8296, "to_d": 4128},
+      "nota": "to_die4 apuesta 1.002 y brestru se retira (ya enseña avatar)."
+    },
+    {
+      "file": "tema2_mano_09.png", "clock": "02:13", "street": "fin",
+      "hole": [], "board": ["6d", "4d", "7c", "4s", "Qc"], "pot_label": 2130, "my_turn": false, "hero_stack": 2539, "hero_bet": 0,
+      "in_hand": ["to_d"], "acting": [], "bets": {},
+      "stacks": {"Dav2": 10420, "to_d": 7260},
+      "nota": "Dav288 se retira y to_die4 gana sin enseñar (4.128 + 3.132 = 7.260). Mano acabada: nadie tiene la barra del turno y el rótulo del pozo (2.130) está desfasado."
+    }
+  ]
+}
