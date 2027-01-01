@@ -477,10 +477,24 @@ class Pilot:
         if not hand:
             return None
         try:
-            return {"hand": hand, "view": self.brain.view(hand)}
+            return {
+                "hand": hand,
+                "view": self.brain.view(hand),
+                "people": [self._known(p["name"]) for p in hand["players"]],
+            }
         except BrainError:
             # Una mano mal reconstruida (una carta repetida, por ejemplo) no debe parar el piloto.
             return None
+
+    def _known(self, name: str) -> dict:
+        """Lo que Farol ha aprendido de un rival: cómo juega (cuando ya lo sabe) y cuántas manos le ha visto."""
+        rivals = self.follower.rivals
+        saved = next((r for r in rivals.all() if r["name"] == rivals.key(name)), None) if name else None
+        if not saved:
+            return {"style": None, "hands": 0}
+        label = saved.get("label") or None
+        hands = (saved.get("profile") or {}).get("stats", {}).get("hands", 0)
+        return {"style": label.split(":")[0] if label else None, "hands": hands}
 
     def _count_hand(self) -> None:
         """Al empezar otra mano, apunta cómo acabó la anterior."""

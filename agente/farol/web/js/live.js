@@ -521,8 +521,10 @@ function speak(text) {
   speechSynthesis.speak(phrase);
 }
 
-function scene({ situation: { hand, view }, analysis, busy, phase }) {
+function scene({ situation: { hand, view, people = [] }, analysis, busy, phase }) {
   const label = analysis?.action && !busy && DECIDED.includes(phase) ? analysis.label : '';
+  // Fichas en ciegas grandes: en torneo es lo que decide cuánto margen tiene cada uno.
+  const depth = (p) => (hand.bb > 0 && !p.folded ? `${Math.round((p.stack + p.bet) / hand.bb)} ciegas` : '');
   return {
     turn: view.over ? null : view.to_act,
     pot: view.pot,
@@ -530,9 +532,17 @@ function scene({ situation: { hand, view }, analysis, busy, phase }) {
     board: hand.board,
     seats: view.players.map((p, i) => ({
       name: p.name, stack: p.stack, bet: view.over ? 0 : p.bet, folded: p.folded, allIn: p.all_in, dealer: i === hand.button,
-      cards: i === 0 ? hand.players[0].cards : null, won: 0, made: i === 0 ? view.hand : '', note: i === 0 ? label : '',
+      cards: i === 0 ? hand.players[0].cards : null, won: 0,
+      made: i === 0 ? [view.hand, depth(p)].filter(Boolean).join(' · ') : '',
+      note: i === 0 ? label : rivalNote(people[i], depth(p)),
     })),
   };
+}
+
+/** «agresivo · 23 ciegas» o, mientras no hay manos suficientes, «5 manos vistas · 23 ciegas». */
+function rivalNote(known, depth) {
+  const style = known?.style || (known?.hands ? `${known.hands} ${known.hands === 1 ? 'mano vista' : 'manos vistas'}` : '');
+  return [style, depth].filter(Boolean).join(' · ');
 }
 
 const pretty = (code) => code.replace('T', '10').replace('s', '♠').replace('h', '♥').replace('d', '♦').replace('c', '♣');

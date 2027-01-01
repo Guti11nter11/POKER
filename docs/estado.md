@@ -595,6 +595,20 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
 - Pendiente: la ficha «D» amarilla de esta mesa no se detecta («No veo quién reparte»); «jugg17» sale «ugg17» con
   la mesa aprendida (zona del nombre un poco corta por la izquierda).
 
+### Siguiente pieza: estilo de cada rival y fichas en ciegas (1 de enero, 19:10)
+
+- El usuario pide «identificar a cada jugador y su forma de jugar y tomar decisiones con eso», y fijarse en las
+  fichas propias y de los demás. **Ya existía:** el motor aprende un perfil por rival al acabar cada mano
+  (`Follower` → `learn` → `rivales.json`, casado por nombre con `Rivals.key`) y lo usa al aconsejar; la etiqueta
+  sale a partir de 12 manos (`Profile::style` en model.rs). Lo que faltaba era **verlo en la mesa**.
+- Hecho (empezado en este chat, subido): `Pilot._known` manda con la mesa el estilo y las manos vistas de cada
+  rival (`people`); la página pone debajo de cada rival «agresivo · 23 ciegas» o «5 manos vistas · 23 ciegas», y en
+  ti las ciegas que te quedan. 325 pruebas.
+- **Para el chat siguiente:** 1) comprobar que se aprende de verdad en la partida real (manos seguidas hasta el
+  final; `hands_seen`); 2) que el consejo diga cuándo ha tenido en cuenta el estilo del rival; 3) aviso de pocas
+  ciegas (torneo: empujar o retirarse); 4) pendientes anteriores: ficha «D» amarilla, «ugg17», circulito de las
+  casillas de decidir por adelantado.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
