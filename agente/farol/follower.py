@@ -109,6 +109,8 @@ class Follower:
         #: La mano según el motor y su reparto inicial, para poder rehacerla.
         self.hand: dict | None = None
         self._start: dict | None = None
+        #: La mano se empezó a seguir antes del flop: las fichas de salida llevan dentro los antes.
+        self._opened_preflop = False
         #: La última mano que se dio por terminada.
         self.closed: dict | None = None
         #: Quién puede ser el repartidor, del más al menos probable. Solo uno si se ha visto su ficha.
@@ -209,10 +211,14 @@ class Follower:
             blinds = {rough_blinds(middle / sum(inside), len(view.board)): 0.0}
         if not blinds:
             raise Unsure("no sé cuánto valen las ciegas: escríbelas en los ajustes")
-        self._stakes = [
-            ({"sb": sb, "bb": bb, **self._antes(view, bets, sb, bb, preflop)}, cost)
-            for (sb, bb), cost in sorted(blinds.items(), key=lambda b: b[1])
-        ]
+        self._stakes = sorted(
+            (
+                ({"sb": sb, "bb": bb, **antes}, cost + extra)
+                for (sb, bb), cost in blinds.items()
+                for antes, extra in self._antes(view, bets, sb, bb, preflop)
+            ),
+            key=lambda k: k[1],
+        )
         sb, bb = self._stakes[0][0]["sb"], self._stakes[0][0]["bb"]
         self._dealers = self._find_dealers(view, bets, sb, bb)
 
@@ -229,12 +235,16 @@ class Follower:
         seen = [view.hero_stack, *(s.stack for s in seats)]
         known = [s for s in seen if s]
         typical = statistics.median(known) if known else 100 * bb
+        # Antes del flop, lo que cada uno pagó de ante ya no está ni en sus fichas ni en su apuesta: se le devuelve
+        # al empezar la mano, y el motor lo vuelve a quitar. Sin esto, las fichas salían 30 por debajo.
+        self._opened_preflop = preflop
+        paid = self._paid(self._stakes[0][0], self._dealers[0], n)
         self.players = []
         for i, stack in enumerate(seen):
             name = "Tú" if i == 0 else self._name(seats[i - 1], i)
             if stack is None:
                 stack = previous.get(name, typical)
-            start = max(stack + bets[i] + spent[i], bb)
+            start = max(stack + bets[i] + spent[i] + paid[i], bb)
             self.players.append(Player(name, None if i == 0 else seats[i - 1].box.center, start))
         self.opened += 1
         self._start = {
@@ -259,14 +269,40 @@ class Follower:
     def _name(self, seat: Seat, i: int) -> str:
         return self.rivals.key(seat.name) if seat.name else f"Rival {i}"
 
-    def _antes(self, view: TableView, bets: list[float], sb: float, bb: float, preflop: bool) -> dict:
-        """Si antes de jugar ya hay más bote que ciegas, son antes."""
-        if not preflop or view.pot is None or sum(bets) > sb + bb + 0.01:
-            return {}
-        extra = view.pot - (sb + bb)
-        if extra <= 0.01 or extra > 0.6 * bb * len(bets):
-            return {}
-        return {"bb_ante": bb} if same_amount(extra, bb) else {"ante": round(extra / len(bets), 2)}
+    def _antes(
+        self, view: TableView, bets: list[float], sb: float, bb: float, preflop: bool
+    ) -> list[tuple[dict, float]]:
+        """Los antes posibles y lo que cuesta creerlos. Si antes de jugar ya hay más bote que ciegas, son antes.
+
+        También puede haberlos cuando alguien ya ha subido: en la mesa del amigo el «Pozo total» lleva dentro lo
+        apostado, y lo que sobra son los antes (los 120 del centro con 100/200, 500 y 100 apostados). Sin
+        contarlos el bote no cuadraba y Farol se callaba justo en tu turno. Pero lo que sobra también puede ser
+        la apuesta de alguien que se retiró y ya no se ve: por eso es solo otra opción, algo más cara, y gana la
+        que mejor explica el bote.
+        """
+        if not preflop or view.pot is None:
+            return [({}, 0.0)]
+        raised = sum(bets) > sb + bb + 0.01
+        if not raised:
+            extras = [view.pot - (sb + bb)]
+        else:
+            extras = {True: [view.pot - sum(bets)], False: [view.pot], None: [view.pot - sum(bets), view.pot]}[
+                self._pot_has_bets
+            ]
+        for extra in extras:
+            if 0.01 < extra <= 0.6 * bb * len(bets):
+                antes = {"bb_ante": bb} if same_amount(extra, bb) else {"ante": round(extra / len(bets), 2)}
+                return [({}, 0.0), (antes, 0.3)] if raised else [(antes, 0.0)]
+        return [({}, 0.0)]
+
+    def _paid(self, stakes: dict, button: int, n: int) -> list[float]:
+        """Lo que pagó cada uno de ante antes del flop (nada si la mano se empezó a seguir más tarde)."""
+        if not self._opened_preflop:
+            return [0.0] * n
+        paid = [stakes.get("ante", 0.0)] * n
+        if stakes.get("bb_ante"):
+            paid[_blind_seats(button, n)[1]] += stakes["bb_ante"]
+        return paid
 
     def _find_dealers(self, view: TableView, bets: list[float], sb: float, bb: float) -> list[int]:
         n = len(bets)
@@ -441,10 +477,15 @@ class Follower:
         """
         note = "He tenido que reconstruir la mano." if self.hand["actions"] else ""
         points = [(self.hand, 0.0, "")]
+        n = len(self._start["players"])
+        old = self._paid(self._start, self._start["button"], n)
         for stakes, cost in self._stakes:
             blank = {k: v for k, v in self._start.items() if k not in ("ante", "bb_ante")}
             for k, dealer in enumerate(self._dealers):
-                start = {**blank, **stakes, "button": dealer, "actions": [], "board": []}
+                # Las fichas de salida llevan dentro los antes de la opción con la que se abrió la mano.
+                new = self._paid(stakes, dealer, n)
+                players = [{**p, "stack": round(p["stack"] - o + w, 2)} for p, o, w in zip(blank["players"], old, new)]
+                start = {**blank, **stakes, "players": players, "button": dealer, "actions": [], "board": []}
                 points.append((start, cost + 0.2 * k + 0.5 * bool(note), note))
         return points
 

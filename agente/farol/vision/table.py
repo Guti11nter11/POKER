@@ -1099,8 +1099,10 @@ class _Table:
         x, y = _center(t.box)
         side = min(abs(x - plate.x), abs(x - plate.x - plate.w))
         # La placa leída va justo por el nombre y las fichas: con un nombre corto («RMVie») queda más estrecha
-        # que la de verdad y el círculo se ve algo más lejos de su esquina.
-        return abs(y - plate.y) <= t.box.h and side <= 1.5 * t.box.w
+        # que la de verdad y el círculo se ve algo más lejos de su esquina. Pero no mucho más: el círculo es del
+        # tamaño de sus cifras. La apuesta de 200 de Diogo2675, encima y a la derecha de su placa, quedaba a
+        # 1,4 anchos de cifra de la esquina y se tiraba; a 2,5 alturas ya no es el círculo.
+        return abs(y - plate.y) <= t.box.h and side <= 1.5 * min(t.box.w, t.box.h)
 
     def _stack_in(self, inside: list[SeenText], box: Box, name: str | None = None) -> float | None:
         """Las fichas de una zona fija. La zona puede pillar también el nombre, y de «Anemona69» salía 69:
