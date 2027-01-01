@@ -564,6 +564,15 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   anterior (`blinds_from_bets`); la manera de contar el bote se aprende por mayoría (`_pot_votes`) y la otra
   sigue valiendo con coste 0,05 (`_pot_error`). Duda 0,01–0,21 en todos los casos.
 
+### Nombre gris que no se lee y botón «MÁX.» cortado (1 de enero, 17:25)
+
+- Turno del usuario (A♦3♣, 75/150, ante 20, bote 815): faltaba CAMALEON838 (su nombre gris no salía en la lectura
+  entera) y con él su ciega de 150, y salía un rival «MÁ 450» (el botón «MÁX.» cortado en el borde y el 450 del
+  recuadro de la apuesta). El bote no cuadraba.
+- `_rescue_names`: a unas fichas sin nombre se les mira justo el renglón de encima, de cerca (dos recortes; unos
+  65 ms). «min», «max», «ma», «mi» ya no son nombres. Ahora: 7 jugadores, bote 815, ante 20, duda 0,55.
+- 321 pruebas.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

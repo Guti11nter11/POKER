@@ -147,7 +147,7 @@ _AWAY_BANNER = "saliodelamesa"
 #: Cifras que OCR pone en lugar de letras parecidas («SAL1Ó», «CASIN0»).
 _LOOK_ALIKE = str.maketrans("01", "oi")
 #: Rótulos y mandos de la app que no son nombres de nadie, con las lecturas de OCR que se han visto («CASIND»).
-_UI_WORDS = {"casino", "caslno", "casind", "levantarse", "levantate", "recompra", "esperando"}
+_UI_WORDS = {"casino", "caslno", "casind", "levantarse", "levantate", "recompra", "esperando", "min", "max", "ma", "mi"}
 #: Lo que nunca se pega a un nombre partido: estados y rótulos cortos de la placa.
 _NOT_PIECES = {"sb", "bb", "ai", "sit", "out", "fold", "d"}
 
@@ -1297,8 +1297,39 @@ class _Table:
                 lonely.append(hand)
         return holders, lonely
 
+    def _rescue_names(self, texts: list[SeenText]) -> list[SeenText]:
+        """Fichas sin nombre encima: el nombre (gris y fino) a veces no sale en la lectura de toda la pantalla y el
+        jugador desaparecía con sus 150 apostados («CAMALEON838 5.015»). Se mira de cerca justo encima de ellas."""
+        names = [t for t in texts if self._is_name(t)]
+        found: list[SeenText] = []
+        lonely = [
+            t
+            for t in texts
+            if (v := pure_amount(t.text)) is not None
+            and v >= 100
+            and t.score > 0.45
+            and not any(self._link(n.box, t.box, False) or self._link(n.box, t.box, True) for n in names)
+        ]
+        for t in lonely[:6]:
+            b = t.box
+            # Dos recortes: el texto gris sale en uno y no en el otro según por dónde se corte.
+            # El primero, justo el renglón del nombre: con más alrededor, el detector a veces no lo ve.
+            for left, wide, top, tall in ((0.8, 2.6, 1.2, 1.05), (1.2, 3.4, 1.9, 1.85)):
+                above = Box(
+                    round(b.x - left * b.w), round(b.y - top * b.h), round(wide * b.w), round(tall * b.h)
+                )
+                names_here = [
+                    n for n in self._read_area(above) if self._is_name(n) and self._link(n.box, b, False)
+                ]
+                if names_here:
+                    if all(n.text != m.text for n in names_here for m in texts + found):
+                        found.append(max(names_here, key=lambda n: n.score))
+                    break
+        return texts + found if found else texts
+
     def _find_players(self, texts: list[SeenText], others: list[SeenCard]) -> None:
         view, own = self.view, self.own
+        texts = self._rescue_names(texts)
         plates, candidates = self._plates(texts)
         mine = self._own_plate(plates, candidates)
         rivals = [p for p in plates if p is not mine and self._alike(p, mine) and not (mine and _touch(p, mine))]

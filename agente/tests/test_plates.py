@@ -82,6 +82,10 @@ def test_interface_and_departure_texts_are_not_player_names(text):
         "DELAMFSA",
         "SALIÓ DELAMFS",
         "CASIND",
+        # Los botones de tamaño de apuesta, cortados en el borde de la captura («MÁ» + el 450 del recuadro).
+        "MÁ",
+        "MÍN.",
+        "MÁX.",
     ],
 )
 def test_pieces_of_the_banner_and_app_labels_are_not_names(text):
