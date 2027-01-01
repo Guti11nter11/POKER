@@ -93,6 +93,12 @@ def blinds_from_bets(bets: list[float], known: tuple[float, float] | None = None
 
     seen = sorted({b for b in bets if b > 0})
     if len(seen) >= 2 and 1.4 <= seen[1] / seen[0] <= 3.1:
+        pair = (seen[0], seen[1])
+        if known and pair != known and same_amount(seen[1], 2 * seen[0]) and len(seen) == 2:
+            # Se ven justo la pequeña y la grande de siempre (75 y 150) y son otras que las de la mano anterior
+            # (otro torneo, otra mesa): mandan las que se ven. Con las viejas primero, la mano no cuadraba.
+            options[known] = 0.15
+            options[pair] = 0.0
         add(seen[0], seen[1], 0.2)
     # La pequeña puede haber igualado, o no verse ya: queda la grande, o una de las dos.
     for b in seen[:2]:
@@ -135,6 +141,7 @@ class Follower:
         self._last_button: tuple[float, float] | str | None = None
         #: Si el bote que enseña la app ya cuenta las apuestas de la ronda. `None` = aún no se sabe.
         self._pot_has_bets: bool | None = None
+        self._pot_votes = {True: 0, False: 0}
         #: Lo que costó explicar la última lectura (0 si encaja del todo); `None` si no se pudo explicar.
         self.doubt: float | None = None
         #: Manos empezadas y manos terminadas.
@@ -557,8 +564,16 @@ class Follower:
         if view.pot is None:
             return 0.0
         with_bets, without = after["pot"], after["pot"] - sum(bets)
-        expected = {True: [with_bets], False: [without], None: [with_bets, without]}[self._pot_has_bets]
-        return min(abs(view.pot - x) / max(x, view.pot, 0.01) for x in expected)
+
+        def off(x: float) -> float:
+            return abs(view.pot - x) / max(x, view.pot, 0.01)
+
+        if self._pot_has_bets is None:
+            return min(off(with_bets), off(without))
+        # La manera aprendida manda, pero la otra sigue valiendo con un pequeño coste: si se aprendió mal, la mano
+        # sigue cuadrando en vez de quedarse sin consejo.
+        learned, other = (with_bets, without) if self._pot_has_bets else (without, with_bets)
+        return min(off(learned), off(other) + 0.05)
 
     def _total_pot(self, view: TableView, bets: list[float]) -> float | None:
         if view.pot is None or self._pot_has_bets is None:
@@ -571,9 +586,16 @@ class Follower:
         if view.pot is None or on_table <= 0:
             return
         if same_amount(view.pot, after["pot"]):
-            self._pot_has_bets = True
+            vote = True
         elif same_amount(view.pot, after["pot"] - on_table):
-            self._pot_has_bets = False
+            vote = False
+        else:
+            return
+        # Se decide por mayoría: una lectura mala suelta ya no cambia para siempre cómo se entiende el bote
+        # (con la manera equivocada, la mano siguiente «no cuadraba» en tu turno).
+        self._pot_votes[vote] += 1
+        yes, no = self._pot_votes[True], self._pot_votes[False]
+        self._pot_has_bets = None if yes == no else yes > no
 
     def _set_stack(self, i: int, stack: float) -> None:
         """Las fichas de este jugador se habían supuesto y ahora se ven."""

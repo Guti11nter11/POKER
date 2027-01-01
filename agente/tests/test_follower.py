@@ -354,3 +354,26 @@ def test_stacks_that_do_not_match_the_hand_raise_doubt(brain, tmp_path):
     worried = follower.update(view)
     assert any("Ana" in n and "no cuadran" in n for n in worried.notes)
     assert worried.doubt >= 0.5 > calm.doubt
+
+
+@pytest.mark.parametrize("pot_style", [None, True, False])
+def test_new_blinds_and_a_wrongly_learned_pot_still_add_up(brain, tmp_path, pot_style):
+    """Torneo nuevo a 75/150 con ante 20 después de jugar a 100/200, y quizá con la manera de contar el bote mal
+    aprendida en una lectura mala: en tu turno salía «no cuadra». Las ciegas que se ven mandan sobre las viejas,
+    y la otra manera de contar el bote sigue valiendo con un pequeño coste."""
+    seats = [
+        Seat(Box(790, 380, 60, 30), name="Ana", stack=12780, in_hand=True),
+        Seat(Box(690, 265, 60, 30), name="Bea", stack=16349, in_hand=True),
+        Seat(Box(740, 140, 60, 30), name="Carla", stack=2980, in_hand=True),
+        Seat(Box(960, 110, 60, 30), name="Dani", stack=4008, in_hand=True, dealer=True),
+        Seat(Box(1190, 140, 60, 30), name="Eva", stack=7246, bet=75, in_hand=True),
+        Seat(Box(1250, 265, 60, 30), name="Fede", stack=2810, bet=150, in_hand=True),
+        Seat(Box(1150, 380, 60, 30), name="Gil", stack=4154, in_hand=False),
+    ]
+    view = TableView(hole=["5h", "4s"], pot=385, hero_stack=3826, my_turn=True, to_call=150, seats=seats)
+    follower = Follower(brain, Rivals(tmp_path / "rivales.json"))
+    follower.blinds, follower._pot_has_bets = (100, 200), pot_style
+    situation = follower.update(view)
+    assert (follower.hand["sb"], follower.hand["bb"]) == (75, 150)
+    assert brain.view(follower.hand)["pot"] == 385
+    assert situation.doubt < 1

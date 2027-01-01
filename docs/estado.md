@@ -555,6 +555,15 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   rival (`_own_plate` se guía por las cartas propias). Hace falta la captura de ese momento («Guardar captura»).
 - Pendiente también: la ficha «D» junto a Ser77 no se detecta («No veo quién reparte»).
 
+### «No cuadra» en la mano siguiente (1 de enero, 17:21)
+
+- Turno del usuario (5♥4♠, 75/150, ante 20, bote 385): la lectura era buena, pero el seguidor arrastraba cosas
+  de manos anteriores. Con las ciegas viejas (100/200, de otro torneo) primero y la manera de contar el bote mal
+  aprendida, la duda subía a 3,75 y, con cualquier otra cosa, «no cuadra».
+- Arreglado: si se ven justo la pequeña y la grande (una el doble de la otra), mandan sobre las de la mano
+  anterior (`blinds_from_bets`); la manera de contar el bote se aprende por mayoría (`_pot_votes`) y la otra
+  sigue valiendo con coste 0,05 (`_pot_error`). Duda 0,01–0,21 en todos los casos.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
