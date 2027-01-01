@@ -1143,11 +1143,13 @@ class _Table:
         numbers = [t for t in texts if pure_amount(t.text) is not None and t.score > (0.45 if len(t.text) > 1 else 0.8)]
         # Quien no enseña sus fichas puede tener en su lugar «Fold» o «All-in».
         states = [t for t in texts if _OUT.match(_plain(t.text)) or _ALL.match(_plain(t.text))]
+        # Y si sus fichas solo se leen con dudas («4.577:»), mejor esas que quedarse sin placa: van al final.
+        shaky = [t for t in texts if pure_amount(t.text) is not None and t not in numbers and len(t.text.strip()) > 2]
         styles = []
         for in_row in (False, True):
             plates = [p for t in texts if (p := self._split(t))] if in_row else []
-            for others in (numbers, states):
-                if others is states and not plates:
+            for others in (numbers, states, shaky):
+                if others is not numbers and not plates:
                     break
                 links = [(cost, n, a) for n in names for a in others if (cost := self._link(n.box, a.box, in_row))]
                 used: list[SeenText] = [t for p in plates for t in (p.name, p.stack)]
@@ -1189,7 +1191,9 @@ class _Table:
         if in_row:
             # En medio puede haber un dibujo de fichas.
             return 0.1 + max(0.0, dx) / h if apart < 0.4 * h and dx < 3.2 * h and other.x > name.x else None
-        if dy < 0.75 * h and dx < 0.2 * h and apart > 0.5 * h:
+        # Las fichas van debajo del nombre, nunca encima: lo de encima es el círculo del nivel («50» de Pavita1955
+        # cuando sus fichas se leían con dudas).
+        if dy < 0.75 * h and dx < 0.2 * h and apart > 0.5 * h and _center(other)[1] > _center(name)[1]:
             shift = min(abs(name.x - other.x), abs(_center(name)[0] - _center(other)[0]))
             return 0.1 + max(0.0, dy) / h + 0.15 * shift / h
         return None
