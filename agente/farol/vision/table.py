@@ -19,7 +19,7 @@ import numpy as np
 
 from ..timing import clock
 from .cards import CardReader
-from .profile import Profile, Region, SeatRegions
+from .profile import Profile, Region, SeatRegions, away_region
 from .text import Bare, TextReader, find_amounts, money_mode, set_money
 from .types import Box, Button, Seat, SeenCard, SeenText, TableView
 
@@ -52,6 +52,23 @@ def _distance(a: Box, b: Box) -> float:
 
 def _within(point: tuple[float, float], b: Box) -> bool:
     return b.x <= point[0] <= b.x + b.w and b.y <= point[1] <= b.y + b.h
+
+
+def _away_score(banner: SeenText, plate: Box) -> float | None:
+    """Compatibilidad geométrica entre un aviso de salida y la placa que tiene debajo."""
+    bx, by = _center(banner.box)
+    px, py = _center(plate)
+    if by >= py:
+        return None
+    height = max(1, plate.h, banner.box.h)
+    vertical = py - by
+    if vertical > 6 * height:
+        return None
+    horizontal = abs(bx - px)
+    tolerance = max(0.9 * plate.w, 0.45 * banner.box.w)
+    if horizontal > tolerance:
+        return None
+    return horizontal / max(1.0, tolerance) + 0.15 * vertical / max(1.0, 6 * height)
 
 
 def _covered(a: Box, b: Box) -> float:
@@ -123,6 +140,37 @@ def _plain(text: str) -> str:
     s = unicodedata.normalize("NFKD", text.lower())
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9/|&]+", " ", s).strip()
+
+
+def _is_away(text: str) -> bool:
+    """Reconoce el aviso aunque OCR una las palabras o pierda los espacios."""
+    plain = _plain(text)
+    compact = re.sub(r"[^a-z0-9]", "", plain)
+    return bool(_AWAY.search(plain) or compact in {"salio", "saliodelamesa"})
+
+
+def _is_ui_label(text: str) -> bool:
+    """Elementos de interfaz conocidos que nunca son nombres de jugadores."""
+    return "casino" in _plain(text).split()
+
+
+def _mark_away_seats(seats: list[Seat], texts: list[SeenText]) -> None:
+    """Asocia cada cartel al asiento situado debajo; avisos duplicados no crean asientos."""
+    for banner in texts:
+        if not _is_away(banner.text):
+            continue
+        candidates = [
+            (score, seat)
+            for seat in seats
+            if (score := _away_score(banner, seat.box)) is not None
+        ]
+        if not candidates:
+            continue
+        _, seat = min(candidates, key=lambda item: item[0])
+        seat.left_table = True
+        seat.in_hand = False
+        previous = seat.regions.get("away")
+        seat.regions["away"] = _union([previous, banner.box]) if previous else banner.box
 
 
 def _edits(a: str, b: str) -> int:
@@ -967,6 +1015,8 @@ class _Table:
         s = _plain(t.text)
         if sum(c.isalpha() for c in s) < 2 or len(s) > 22 or len(s.split()) > 3 or pure_amount(t.text) is not None:
             return False
+        if _is_away(t.text) or _is_ui_label(t.text):
+            return False
         # «1. Escalera» es una lista y «Ana · Sube a 20», el resumen de lo que va pasando.
         if re.match(r"\d+[.)]\s", t.text) or re.search(r"[·•|:;!?]", t.text):
             return False
@@ -1120,6 +1170,10 @@ class _Table:
         for seat in seats:
             if seat.name is not None:
                 self._look_at_plate(seat)
+        _mark_away_seats(seats, texts)
+        for seat in seats:
+            if seat.left_table:
+                seat.in_hand = False
         if mine:
             view.hero_stack = mine.chips
             view.regions["hero_stack"] = [mine.stack.box]
@@ -1134,22 +1188,31 @@ class _Table:
         seats: list[Seat] = []
         fixed: list[SeatRegions] = []
         away: list[Box] = []
-        for regions in profile.seats:
+        for seat_index, regions in enumerate(profile.seats):
             areas = {f: self._area(r) for f, r in vars(regions).items() if r}
             if not areas:
                 continue
             plate = [areas[f] for f in ("name", "stack") if f in areas]
             seat = Seat(_union(plate or list(areas.values())), regions={k: areas[k] for k in areas if k != "dealer"})
             if regions.name:
-                words = self._name_words(self._inside(regions.name), areas["name"])
-                if any(_AWAY.search(_plain(t.text)) for t in words):
+                raw_name = self._inside(regions.name)
+                # No reutilizar como jugador una región de un perfil antiguo que cubra «Casino».
+                if any(_is_ui_label(t.text) for t in raw_name):
+                    continue
+                words = self._name_words(raw_name, areas["name"])
+                if any(_is_away(t.text) for t in words):
                     # El cartel «Salió de la mesa»: el jugador de esa placa no juega esta mano.
-                    away.append(_union([t.box for t in words if _AWAY.search(_plain(t.text))]))
-                    words = [t for t in words if not _AWAY.search(_plain(t.text))]
+                    banners = [t for t in words if _is_away(t.text)]
+                    away.append(_union([t.box for t in banners]))
+                    seat.left_table = True
+                    words = [t for t in words if not _is_away(t.text)]
                     if not words:
-                        continue  # una zona aprendida sobre el cartel: no es un asiento
-                    seat.in_hand = False
-                seat.name = " ".join(t.text for t in words) or None
+                        seat.in_hand = False
+                if words:
+                    candidate = " ".join(t.text for t in words)
+                    name_box = _union([t.box for t in words])
+                    if self._is_name(SeenText(candidate, name_box, min(t.score for t in words))):
+                        seat.name = candidate
             if regions.stack:
                 inside = self._inside(regions.stack)
                 seat.stack = self._stack_in(inside, areas["stack"], seat.name)
@@ -1165,6 +1228,20 @@ class _Table:
             if regions.dealer and self._marked(regions.dealer):
                 seat.dealer = True
                 seat.regions["dealer"] = areas["dealer"]
+            state_region = regions.away or away_region(regions.name)
+            if state_region:
+                state_texts = self._inside(state_region)
+                banners = [
+                    t for t in state_texts
+                    if _is_away(t.text) and _away_score(t, seat.box) is not None
+                ]
+                if banners:
+                    seat.left_table = True
+                    seat.in_hand = False
+                    banner_box = _union([t.box for t in banners])
+                    seat.regions["away"] = banner_box
+                    if regions.away is None:
+                        view.learned[f"seats.{seat_index}.away"] = Profile.to_region(banner_box, self.size, 0.1)
             seats.append(seat)
             fixed.append(regions)
 
@@ -1188,6 +1265,8 @@ class _Table:
                     seats[i].in_hand = i in holders
         for seat in seats:
             self._look_at_plate(seat)
+            if seat.left_table:
+                seat.in_hand = False
         # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía. Si los demás enseñan su nombre,
         # un asiento sin nombre tampoco es un jugador (se leería un trozo de mesa como si lo fuera).
         named = any(s.name for s in seats)
