@@ -389,3 +389,20 @@ def test_name_is_one_line_and_left_the_table_without_spaces():
     assert [t.text for t in _Table._name_words(found, Box(5, 6, 60, 24))] == ["chimy36"]
     assert not _Table._is_name(SeenText("SALIÓDELAMESA", Box(0, 0, 90, 14), 0.9))
     assert not _Table._is_name(SeenText("SALIÓDELA MESA", Box(0, 0, 90, 14), 0.9))
+
+
+def test_a_bet_above_the_plate_next_to_the_badge_is_a_bet():
+    """Diogo2675 ponía 200 encima y a la derecha de su placa, justo al lado de su círculo de nivel: se tiraba
+    como si fuera el círculo, faltaba la ciega grande y la mano no cuadraba. El círculo es del tamaño de sus cifras
+    y va pegado a la esquina; la apuesta queda mucho más lejos."""
+    plate = Box(36, 352, 55, 28)
+    line = 358.5
+    assert not _Table._badge(SeenText("200", Box(115, 332, 26, 15), 1.0), plate, line)
+    assert _Table._badge(SeenText("75", Box(95, 341, 14, 13), 1.0), plate, line)
+
+
+def test_the_stack_is_below_the_name_never_above():
+    """El «50» del círculo, encima del nombre de Pavita1955, no son sus fichas."""
+    name = Box(530, 310, 54, 14)
+    assert _Table._link(name, Box(517, 301, 16, 12), False) is None
+    assert _Table._link(name, Box(540, 322, 43, 15), False) is not None

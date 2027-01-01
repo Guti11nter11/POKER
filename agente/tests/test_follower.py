@@ -276,3 +276,40 @@ def test_follows_with_the_turn_bar_without_being_told(brain, follower, players):
                 assert brain.view(follower.hand)["players"][0]["folded"]
                 gone += 1
     assert checked > 8 and gone > 3
+
+
+def test_antes_after_a_raise_make_the_pot_add_up(brain, tmp_path):
+    """Torneo a 100/200 con antes, y ya han subido a 500 antes de tu turno. La app enseña el «Pozo total» con lo
+    apostado dentro: 920 = 500 + 200 + 100 + 120 de antes. Sin contar los antes salían ciegas de 50/100, un
+    rival igualando 500 con 395 fichas y «no cuadra» justo en tu turno."""
+    seats = [
+        Seat(Box(30, 330, 60, 30), name="Ana", stack=895, bet=200, in_hand=True),
+        Seat(Box(50, 160, 60, 30), name="Bea", stack=2417, in_hand=False, left_table=True),
+        Seat(Box(310, 115, 60, 30), name="Carla", stack=2400, in_hand=False, left_table=True),
+        Seat(Box(560, 160, 60, 30), name="Dani", stack=3558, bet=500, in_hand=True),
+        Seat(Box(590, 350, 60, 30), name="Eva", stack=4557, in_hand=False, dealer=True),
+    ]
+    view = TableView(hole=["7d", "5s"], pot=920, hero_stack=5430, hero_bet=100, my_turn=True, to_call=400, seats=seats)
+    follower = Follower(brain, Rivals(tmp_path / "rivales.json"))
+    situation = follower.update(view)
+    state = brain.view(follower.hand)
+    assert (follower.hand["sb"], follower.hand["bb"]) == (100, 200)
+    assert state["pot"] == 920
+    assert [p["stack"] for p in state["players"]] == [5430, 895, 3558, 4557]
+    assert situation.doubt < 1
+
+
+def test_a_folded_bet_is_not_taken_for_antes(brain, follower):
+    """Lo que sobra del bote también puede ser la apuesta de alguien que ya se retiró: con la app de pruebas,
+    sin antes, el seguidor tiene que seguir explicando el bote sin inventarse antes."""
+    app = FakeApp(brain, 6, seed=46)
+    rng = random.Random(3)
+    for _ in range(4):
+        app.new_hand()
+        while app.step():
+            situation = follower.update(app.view())
+            check(situation, app)
+            assert not follower.hand.get("ante")
+            action = hero_policy(rng, app.state)
+            app.apply(action)
+            follower.acted(action)
