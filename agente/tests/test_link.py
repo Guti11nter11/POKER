@@ -6,7 +6,7 @@ import pytest
 from test_server import run, until
 
 from farol import link as link_module
-from farol.link import Link, LinkError, clean_origin
+from farol.link import MAX_PLAYERS, Link, LinkError, clean_origin, read_hand
 from farol.pilot import Options
 from farol.storage import Rivals
 
@@ -127,6 +127,21 @@ def test_explains_what_is_wrong(link, changes, message):
     with pytest.raises(LinkError, match=message):
         link.receive(hand(**changes))
     assert link.tick() is False
+
+
+def test_structured_link_accepts_ten_players_including_the_hero():
+    players = [{"name": f"Jugador {i}", "stack": 200} for i in range(MAX_PLAYERS)]
+    players[4]["cards"] = ["As", "Kd"]
+    message = read_hand(hand(players=players, hero=4, button=0))
+    assert len(message["players"]) == MAX_PLAYERS
+    assert message["players"][0]["name"] == "Jugador 4"
+
+
+def test_structured_link_rejects_more_than_the_engine_limit():
+    players = [{"name": f"Jugador {i}", "stack": 200} for i in range(MAX_PLAYERS + 1)]
+    players[4]["cards"] = ["As", "Kd"]
+    with pytest.raises(LinkError, match="2 a 10 jugadores"):
+        read_hand(hand(players=players, hero=4, button=0))
 
 
 def test_accepts_a_well_formed_raise(link):
