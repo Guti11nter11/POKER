@@ -55,8 +55,8 @@ def test_interface_and_departure_texts_are_not_player_names(text):
 
 def test_away_banners_are_assigned_to_the_seat_below_without_duplicates():
     seats = [
-        Seat(Box(100, 200, 110, 48), name="Ana", stack=200),
-        Seat(Box(500, 200, 110, 48), name="Luis", stack=200),
+        Seat(Box(100, 200, 110, 48), name="Ana", stack=200, in_hand=True),
+        Seat(Box(500, 200, 110, 48), name="Luis", stack=200, in_hand=True),
     ]
     # La app muestra un aviso pegado a la placa y, a veces, otro rótulo flotante más arriba.
     texts = [
@@ -64,8 +64,8 @@ def test_away_banners_are_assigned_to_the_seat_below_without_duplicates():
         SeenText("SALIÓDELAMESA", Box(112, 112, 150, 18), 0.95),
     ]
     _mark_away_seats(seats, texts)
-    assert seats[0].left_table and seats[0].in_hand is False
-    assert not seats[1].left_table
+    assert seats[0].left_table and seats[0].in_hand is True
+    assert not seats[1].left_table and seats[1].in_hand is True
     # Dos avisos del mismo jugador siguen siendo un único asiento.
     assert len(seats) == 2
     assert "away" in seats[0].regions
