@@ -60,7 +60,9 @@ class Seat:
     dealer: bool = False
     #: Tiene la barra verde del tiempo debajo de la placa: le toca a él.
     acting: bool = False
-    #: Dónde se ha leído cada dato (name, stack, bet, cards, dealer).
+    #: Ha abandonado la mesa; no debe contarse como participante de manos nuevas.
+    left_table: bool = False
+    #: Dónde se ha leído cada dato (name, stack, bet, cards, dealer, away).
     regions: dict[str, Box] = field(default_factory=dict)
 
 
