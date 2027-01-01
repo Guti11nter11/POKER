@@ -651,6 +651,24 @@ más conocidas con el motor:
   4. Si la app tiene torneos con recompensa por eliminar (bounties), tenerla en cuenta.
 - Después, los pendientes de la mesa: ficha «D» amarilla, «ugg17», circulito de decidir por adelantado.
 
+### Hecho: todo o nada con pocas ciegas y más motivos en el consejo (1 de enero, 22:10)
+
+- El usuario decide: punto 4 (recompensas por eliminar) **no hace falta**; el 1 (premios) espera a que dé los
+  datos (cuántos jugadores, cuántos cobran y cuánto, y si se ven en pantalla).
+- **Punto 2.** Con 7, 10 y 14 ciegas, en las cinco posiciones, Farol daba subidas «a medias» (subir a 69 con 200)
+  y pagar la ciega con K9: sus valores estaban dentro del error de la simulación frente al all-in. Nuevo
+  `commit_or_shove` (agent.rs): antes del flop, si lo mejor es subir un tercio o más de tus fichas, o con 10 ciegas
+  o menos pagar o subir poco, y todo o nada rinde lo mismo dentro de dos errores, se elige todo o nada. Se respeta
+  lo de en medio cuando rinde claramente más (solo pagar con AA: 5,9 frente a 4,6 ciegas).
+  Comparado con las tablas de empuje (Nash): la ciega pequeña coincide; en primeras posiciones Farol es algo más
+  cerrado (A5 fuera desde el cutoff con 7 ciegas), porque simula rivales que pagan con más manos de lo debido, y
+  contra ellos ese empuje pierde 0,2 ciegas. No se ha forzado. Prueba `few_blinds_is_all_or_nothing`.
+- **Punto 3.** Nuevos motivos (api.rs): posición («Tienes posición: hablas el último y verás antes qué hace tu
+  rival» / «Sin posición…»), y al pagar sin llegar al %: «si ligas, en las rondas siguientes puedes ganar bastante
+  más de lo que pagas ahora» (en el river: «tu rival a veces apuesta sin tener nada»). Prueba `says_who_speaks_last`.
+- `farol.wasm` recompilado. Rust: 37 + 24 pruebas; Python: 325.
+- **Siguiente:** punto 1 (premios), con los datos del usuario; después, los pendientes de la mesa.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

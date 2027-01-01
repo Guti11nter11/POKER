@@ -7,7 +7,7 @@
 use crate::agent::{board_len, is_all_in, learn, range_grid, range_width, Decision, Hand, Settings, Tally, Tracker};
 use crate::cards::{card_str, parse_card, Card};
 use crate::eval::Eval;
-use crate::game::{bit, Act, State, MAXP, PREFLOP};
+use crate::game::{bit, Act, State, MAXP, PREFLOP, RIVER};
 use crate::human::Human;
 use crate::infer::{infer, Snapshot};
 use crate::model::Profile;
@@ -433,7 +433,8 @@ fn reasons(d: &Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Valu
     if d.to_call > 0 {
         let cmp = match (d.equity >= odds, best.act) {
             (true, _) => "Tienes más de lo necesario",
-            (false, Act::Call) => "Aun así compensa: algunos se retirarán y después puedes ganar más",
+            (false, Act::Call) if s.street < RIVER => "Aun así compensa: si ligas, en las rondas siguientes puedes ganar bastante más de lo que pagas ahora",
+            (false, Act::Call) => "Aun así compensa: tu rival a veces apuesta sin tener nada",
             _ => "No llegas a lo necesario",
         };
         out.push(format!("Para que pagar salga a cuenta hace falta ganar el {}. {cmp}.", pct(odds)));
@@ -454,11 +455,34 @@ fn reasons(d: &Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Valu
         (Act::Fold, Some(p), _) => out.push(format!("Pagar costaría de media {} ciegas.", bbs(-p.ev / bb).trim_start_matches('+'))),
         _ => {}
     }
+    if let Some(line) = position(s, opps) {
+        out.push(line);
+    }
     if let Some(line) = short_stack(d, s, bb) {
         out.push(line);
     }
     out.extend(read_on_rivals(opps));
     out
+}
+
+/// Si hablas el último (o el primero) en lo que queda de mano: quien habla después ve antes qué hacen los
+/// demás, y eso vale fichas. Con varios rivales y en medio, no se dice nada.
+fn position(s: &State, opps: &[Value]) -> Option<String> {
+    let order = |q: u8| (q + s.n - s.button - 1) % s.n;
+    let me = order(s.to_act);
+    let seats: Vec<u8> = opps.iter().filter_map(|o| o["seat"].as_u64()).map(|q| q as u8).collect();
+    if seats.is_empty() || s.street == RIVER && s.cur_bet > 0 {
+        return None;
+    }
+    let when = if s.street == PREFLOP { "después del flop hablarás" } else { "hablas" };
+    if seats.iter().all(|&q| order(q) < me) {
+        let who = if seats.len() == 1 { "qué hace tu rival" } else { "qué hacen los demás" };
+        Some(format!("Tienes posición: {when} el último y verás antes {who}."))
+    } else if seats.len() == 1 && order(seats[0]) > me {
+        Some(format!("Sin posición: {when} antes que tu rival, y eso te obliga a jugar más cerrado."))
+    } else {
+        None
+    }
 }
 
 /// Con 10 ciegas o menos, antes del flop, el torneo se juega a todo o nada: se avisa.

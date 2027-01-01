@@ -411,3 +411,17 @@ fn few_blinds_is_all_or_nothing() {
         assert_eq!(act(5, "f f f f", cards), "r200", "SB {cards}");
     }
 }
+
+/// Además del %, dice si hablas el último o el primero en lo que queda de mano.
+#[test]
+fn says_who_speaks_last() {
+    // Cara a cara, el del botón habla último después del flop; el héroe es la ciega grande.
+    let blind = reasons(&decide(hand(&[2000, 2000], 1, "Ac Kd", "", "r60")));
+    assert!(blind.contains("Sin posición"), "{blind}");
+    // Seis en la mesa, todos se retiran hasta el héroe, que tiene el botón.
+    let button = reasons(&decide(hand(&[2000; 6], 0, "Ac Kd", "", "f f f")));
+    assert!(button.contains("Tienes posición"), "{button}");
+    // En el flop, cara a cara y con el botón.
+    let flop = reasons(&decide(hand(&[2000, 2000], 0, "9c 8c", "Ah 7d 2c", "r60 c x")));
+    assert!(flop.contains("Tienes posición: hablas el último"), "{flop}");
+}
