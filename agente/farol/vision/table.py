@@ -1172,9 +1172,6 @@ class _Table:
             if seat.name is not None:
                 self._look_at_plate(seat)
         _mark_away_seats(seats, texts)
-        for seat in seats:
-            if seat.left_table:
-                seat.in_hand = False
         if mine:
             view.hero_stack = mine.chips
             view.regions["hero_stack"] = [mine.stack.box]
@@ -1202,7 +1199,7 @@ class _Table:
                     continue
                 words = self._name_words(raw_name, areas["name"])
                 if any(_is_away(t.text) for t in words):
-                    # El cartel «Salió de la mesa»: el jugador de esa placa no juega esta mano.
+                    # El cartel indica que el jugador abandona la mesa para las manos siguientes.
                     banners = [t for t in words if _is_away(t.text)]
                     away.append(_union([t.box for t in banners]))
                     seat.left_table = True
