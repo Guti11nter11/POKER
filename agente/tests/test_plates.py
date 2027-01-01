@@ -10,7 +10,16 @@ from PIL import Image
 from farol.follower import Follower
 from farol.storage import Rivals
 from farol.vision.profile import Profile, SeatRegions
-from farol.vision.table import TableReader, _Table, _mark_away_seats, pure_amount, without_orange
+from farol.vision.table import (
+    TableReader,
+    _clean_name,
+    _join_pieces,
+    _mark_away_seats,
+    _one_per_place,
+    _Table,
+    pure_amount,
+    without_orange,
+)
 from farol.vision.types import Box, Seat, SeenText
 
 HERE = Path(__file__).parent / "capturas"
@@ -51,6 +60,79 @@ def test_real_plates(reader, name):
 @pytest.mark.parametrize("text", ["Casino", "CASINO", "Casino 7", "CASlNO", "SALIÓ DE LA MESA", "SALIÓDELAMESA"])
 def test_interface_and_departure_texts_are_not_player_names(text):
     assert not _Table._is_name(SeenText(text, Box(10, 10, 120, 18), 0.99))
+
+
+# Trozos del cartel que lee una zona aprendida que lo pilla a medias, y «CASINO» con una letra mal leída: en la
+# captura del 1 de enero salían como jugadores «SALIÓ DELAMESA» y «CASINO».
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SALIÓ DELAMES",
+        "DELAMESA",
+        "SALIO DE LA M",
+        "LA MESA",
+        "1 SALIÓ DELAMES",
+        "SAL1Ó DE LA MESA",
+        "SALIÓ DE LA MFSA",
+        "CASIN0",
+        "GASINO",
+        "CAS1NO",
+        "Levantarse",
+    ],
+)
+def test_pieces_of_the_banner_and_app_labels_are_not_names(text):
+    assert not _Table._is_name(SeenText(text, Box(10, 10, 120, 18), 0.99))
+
+
+@pytest.mark.parametrize(
+    "text", ["jelizondoh", "MASA02222", "LAPA4A", "Francisc177", "Rosalio7", "Salvador", "Delamar", "KRISUNO"]
+)
+def test_real_names_are_still_names(text):
+    assert _Table._is_name(SeenText(text, Box(10, 10, 90, 18), 0.99))
+
+
+def test_stack_digits_after_the_name_are_dropped():
+    assert _clean_name("KRISUNO 15028") == "KRISUNO"
+    assert _clean_name("Fernili8 704") == "Fernili8"
+    assert _clean_name("Gutinter12") == "Gutinter12"
+    assert _clean_name("007") == "007"
+
+
+def test_a_name_split_in_two_pieces_is_joined():
+    name = [SeenText("LAP", Box(599, 366, 30, 18), 1.0), SeenText("4A", Box(638, 366, 17, 18), 1.0)]
+    assert [t.text for t in _join_pieces(name)] == ["LAP4A"]
+    # Ni el botón de repartidor, ni una apuesta, ni lo que está lejos se pegan al nombre.
+    near = [
+        SeenText("jelizondoh", Box(159, 367, 68, 18), 1.0),
+        SeenText("D", Box(232, 367, 12, 18), 1.0),
+        SeenText("75", Box(235, 367, 20, 18), 1.0),
+        SeenText("AB", Box(300, 367, 20, 18), 1.0),
+    ]
+    assert [t.text for t in _join_pieces(near)] == ["jelizondoh", "D", "75", "AB"]
+
+
+def test_a_zone_on_top_of_a_plate_is_not_another_player():
+    """Una zona aprendida sobre el cartel «SALIÓ DE LA MESA» caía justo encima de la placa de jelizondoh: eran
+    dos asientos y la mesa tenía un jugador de más. Se queda la placa con nombre y fichas, y se lleva el aviso."""
+    banner = Seat(Box(137, 297, 135, 46), name="SALIO DE", left_table=True)
+    plate = Seat(Box(148, 360, 92, 44), name="jelizondoh", stack=1568)
+    other = Seat(Box(15, 205, 95, 45), name="KRISUNO", stack=15028)
+    far_below = Seat(Box(20, 330, 95, 45), name="Ana", stack=300)
+    seats = [banner, plate, other, far_below]
+    kept = [seats[i] for i in _one_per_place(seats)]
+    assert [s.name for s in kept] == ["jelizondoh", "KRISUNO", "Ana"]
+    assert plate.left_table
+
+
+def test_a_bet_next_to_the_level_badge_is_a_bet():
+    """KRISUNO apostaba 75 justo a la derecha de su círculo de nivel y, con la mesa aprendida, se tiraba: el
+    círculo va en la esquina, más arriba que el nombre, y la apuesta va a la altura del nombre."""
+    plate = Box(29, 207, 70, 46)
+    name_line = 219.5
+    bet = SeenText("75", Box(122, 208, 26, 21), 1.0)
+    badge = SeenText("73", Box(100, 200, 18, 14), 1.0)
+    assert not _Table._badge(bet, plate, name_line)
+    assert _Table._badge(badge, plate, name_line)
 
 
 def test_away_banners_are_assigned_to_the_seat_below_without_duplicates():
@@ -194,7 +276,8 @@ def test_hole_zone_that_no_longer_fits(reader):
     assert any("volver a calibrar" in p for p in moved.problems)
 
 
-def test_calibrated_seats_in_turn_order_and_left_the_table(reader):
+@pytest.mark.parametrize("banner_box", [Box(670, 505, 120, 18), Box(670, 505, 60, 18), Box(730, 505, 60, 18)])
+def test_calibrated_seats_in_turn_order_and_left_the_table(reader, banner_box):
     """Mesa del torneo con dos jugadores que han salido de la mesa (cartel «SALIÓ DE LA MESA» encima de su
     placa). El perfil del usuario tenía los asientos en otro orden (los que se sientan después van al final) y
     una zona de nombre aprendida sobre el cartel: Farol dibujaba un rival «SALIÓ DELA…» de más y la mesa en
@@ -206,7 +289,8 @@ def test_calibrated_seats_in_turn_order_and_left_the_table(reader):
     profile.hole = [(0.46, 0.75, 0.05, 0.1), (0.5, 0.75, 0.05, 0.1)]
     profile.buttons = {"fold": (0.55, 0.88, 0.1, 0.05)}
     profile.seats = profile.seats[2:] + profile.seats[:2]
-    banner = Profile.to_region(Box(670, 505, 120, 18), size, 0.3)
+    # La zona puede pillar el cartel entero o solo un trozo («SALIÓ DELA…», «…LAMESA»).
+    banner = Profile.to_region(banner_box, size, 0.3)
     profile.seats.insert(1, SeatRegions(name=banner, stack=Profile.to_region(Box(690, 527, 70, 18), size, 0.4)))
     profile.confirmed = True
     view = TableReader().interpret(img, profile)
