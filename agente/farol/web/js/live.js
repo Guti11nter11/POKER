@@ -3,13 +3,24 @@
 
 import { Analysis, judge } from './analysis.js';
 import { style, styleBar } from './style.js';
-import { $, el, icon, openDialog, parseNumber, store, svg } from './util.js';
+import { $, el, icon, money as chips, openDialog, parseNumber, store, svg } from './util.js';
 
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
 /** Momentos en los que hace falta que la persona mire. */
 const ALARM = ['duda', 'ciego'];
 /** Estados en los que hay una acción estimada: provisional mientras piensa o estable al terminar. */
 const ADVICE_PHASES = ['pensando', 'consejo'];
+
+/** «TE TOCA · igualar cuesta 400»: se enseña siempre en tu turno, haya consejo o no. */
+function turnLine(p, advised) {
+  const cost = p.to_call > 0 ? ` · igualar cuesta ${chips(p.to_call)}` : p.to_call === 0 ? ' · puedes pasar' : '';
+  return `TE TOCA${cost}${advised ? '' : ' · sin consejo'}`;
+}
+
+/** En tu turno, si Farol no entiende la mano, lo dice claro: mejor ningún consejo que uno con datos malos. */
+function withoutAdvice(message) {
+  return `${message || 'No entiendo la mano.'} En esta jugada no te fíes de Farol: decide tú.`;
+}
 
 const plainScene = { turn: null, pot: 0, message: '', board: [], seats: [{ name: 'Tú', stack: 0, bet: 0, cards: [null, null] }] };
 
@@ -222,6 +233,7 @@ export class Live {
   #buildLive() {
     const ui = this.#ui = {
       table: el('div', { class: 'mesa' }),
+      turn: el('p', { class: 'turno', role: 'alert', hidden: true }),
       adviceStatus: el('p', { class: 'estado-consejo', role: 'status', 'aria-live': 'polite', hidden: true }),
       order: el('p', { class: 'orden', 'aria-live': 'polite' }),
       guide: el('p', { class: 'guia', role: 'status' }),
@@ -234,7 +246,7 @@ export class Live {
       calibration: el('div', { class: 'papel calibracion' }),
     };
     this.#root.replaceChildren(el('div', { class: 'partida' },
-      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.adviceStatus, ui.order, ui.guide, ui.review, ui.notes, this.#style,
+      el('div', { class: 'juego' }, ui.table, el('div', { class: 'mandos' }, ui.turn, ui.adviceStatus, ui.order, ui.guide, ui.review, ui.notes, this.#style,
         el('div', { class: 'fila-farol' },
           el('button', { type: 'button', class: 'discreto levantarse', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'),
           canFloat && el('button', { type: 'button', class: 'discreto', onclick: () => this.#float() }, 'Ventana flotante'),
@@ -272,7 +284,9 @@ export class Live {
     ui.adviceStatus.classList.toggle('provisional', provisional);
     ui.order.textContent = order;
     ui.order.classList.toggle('provisional', provisional);
-    ui.guide.textContent = hasAdvice
+    ui.turn.hidden = !p.turn;
+    ui.turn.textContent = turnLine(p, hasAdvice);
+    ui.guide.textContent = p.turn && !hasAdvice && p.phase === 'duda' ? withoutAdvice(p.message) : hasAdvice
       ? p.busy
         ? 'Primera estimación disponible. Farol seguirá afinándola con más simulaciones.'
         : stable
@@ -291,7 +305,8 @@ export class Live {
     this.#drawAnalysis(p);
     this.#floating?.update({ ...p, message: ui.guide.textContent }, order, verdict);
     if (p.size) this.#drawPicture();
-    this.#warn(ALARM.includes(p.phase));
+    // Suena al empezar tu turno y cuando Farol duda: la persona estará mirando la app, no esta página.
+    this.#warn(Boolean(p.turn) || ALARM.includes(p.phase));
     if (hasAdvice && stable) {
       if (order !== this.#said && store.get('directo.voz', false)) speak(order);
       this.#said = order;
@@ -330,6 +345,7 @@ export class Live {
     page.title = document.title;
     page.head.append(el('meta', { charset: 'utf-8' }), el('link', { rel: 'stylesheet', href: $('link[rel=stylesheet]').href }));
     page.body.className = 'flotante';
+    const turn = el('p', { class: 'turno', role: 'alert', hidden: true });
     const adviceStatus = el('p', { class: 'estado-consejo', role: 'status', hidden: true });
     const order = el('p', { class: 'orden', 'aria-live': 'polite' });
     const guide = el('p', { class: 'guia', role: 'status' });
@@ -337,7 +353,7 @@ export class Live {
     const review = el('p', { class: 'guia repaso', hidden: true });
     const sheet = new Analysis(paper, { compact: true });
     // Los símbolos de las cartas y los iconos viven en la página principal: aquí hace falta una copia.
-    page.body.append($('svg').cloneNode(true), adviceStatus, order, guide, review, paper,
+    page.body.append($('svg').cloneNode(true), turn, adviceStatus, order, guide, review, paper,
       el('button', { type: 'button', class: 'discreto', onclick: () => this.#send({ do: 'parar' }) }, 'Me levanto'));
     let leaving = false;
     this.#floating = {
@@ -352,6 +368,8 @@ export class Live {
           : p.busy ? 'PROVISIONAL · AFINANDO'
             : stable ? 'RECOMENDACIÓN ESTABLE' : 'ESTIMACIÓN · QUEDA INCERTIDUMBRE';
         adviceStatus.classList.toggle('provisional', provisional);
+        turn.hidden = !p.turn;
+        turn.textContent = turnLine(p, hasAdvice);
         order.textContent = text || (p.analysis && !p.analysis.action ? 'Espera' : '');
         order.classList.toggle('provisional', provisional);
         guide.textContent = p.message;

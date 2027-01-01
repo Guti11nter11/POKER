@@ -304,6 +304,8 @@ class Pilot:
                 self._count_hand()
             if situation.doubt >= 1 and now - self._turn_since < PATIENCE:
                 self._why = "duda"
+                # Mientras se espera otra lectura, que la página no siga diciendo «Esperando tu turno».
+                self._tell("comprobando", "Te toca. Compruebo lo que ha pasado antes de aconsejarte…", analysis=None)
                 return 0.3
             if situation.doubt >= MAX_DOUBT:
                 return self._unsure(view, "Lo que veo en la mesa no cuadra.", "no_cuadra")
@@ -459,7 +461,15 @@ class Pilot:
         """Todo lo que la página necesita para dibujar lo que ve y piensa el piloto."""
         v = self._view
         size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
-        return {**self.state, "size": size, "confidence": round(v.confidence, 3), "seen": _boxes(v)}
+        return {
+            **self.state,
+            "size": size,
+            "confidence": round(v.confidence, 3),
+            "seen": _boxes(v),
+            # Te toca según la pantalla, haya consejo o no: la página lo dice siempre, y lo que cuesta seguir.
+            "turn": bool(v.my_turn),
+            "to_call": v.to_call,
+        }
 
 
 def _trial(follower: Follower) -> Follower:
