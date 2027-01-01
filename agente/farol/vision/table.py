@@ -55,7 +55,7 @@ def _within(point: tuple[float, float], b: Box) -> bool:
 
 
 def _away_score(banner: SeenText, plate: Box) -> float | None:
-    """Compatibilidad geométrica entre un aviso de salida y la placa que tiene debajo."""
+    """Compatibilidad geométrica entre un aviso y la placa: deben estar alineados horizontalmente."""
     bx, by = _center(banner.box)
     px, py = _center(plate)
     if by >= py:
@@ -64,11 +64,11 @@ def _away_score(banner: SeenText, plate: Box) -> float | None:
     vertical = py - by
     if vertical > 6 * height:
         return None
-    horizontal = abs(bx - px)
-    tolerance = max(0.9 * plate.w, 0.45 * banner.box.w)
-    if horizontal > tolerance:
+    overlap = min(banner.box.x + banner.box.w, plate.x + plate.w) - max(banner.box.x, plate.x)
+    if overlap < 0.35 * min(banner.box.w, plate.w):
         return None
-    return horizontal / max(1.0, tolerance) + 0.15 * vertical / max(1.0, 6 * height)
+    horizontal = abs(bx - px)
+    return horizontal / max(1.0, (banner.box.w + plate.w) / 2) + 0.15 * vertical / max(1.0, 6 * height)
 
 
 def _covered(a: Box, b: Box) -> float:
@@ -100,7 +100,7 @@ _AHEAD = re.compile(r"\b(?:any|cualquiera?|auto|automatico|automaticamente|siemp
 _OUT = re.compile(r"^(?:fold(?:ed|s)?|retirad[oa]|se retira|no va|abandona|fuera|out)$")
 _ALL = re.compile(r"^(?:all ?in|todo|con todo|resto)\b")
 #: El cartel que pone la app encima de un jugador que se ha ido de la mesa (sigue sentado, pero no juega).
-_AWAY = re.compile(r"\b(?:salio ?de ?la(?: ?mesa)?|salio|sitting out|sit ?out|sentado fuera|ausente|away)\b")
+_AWAY = re.compile(r"\b(?:salio ?de ?la(?: ?mesa)?|sitting out|sit ?out|sentado fuera|ausente|away)\b")
 _LINK = re.compile(r"(?:\s+(?:a|al|to|hasta|up to|de|por|by|min|max))+$")
 _POT = re.compile(r"\b(?:pot|bote|pozo|total)\b")
 _SIDE = re.compile(r"\b(?:side|lateral|secundario|paralelo)\b")
