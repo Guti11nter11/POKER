@@ -167,8 +167,9 @@ def _mark_away_seats(seats: list[Seat], texts: list[SeenText]) -> None:
         if not candidates:
             continue
         _, seat = min(candidates, key=lambda item: item[0])
+        # El jugador puede seguir teniendo cartas en la mano actual; la salida se aplica
+        # al crear la siguiente mano, no debe confundirse con un fold.
         seat.left_table = True
-        seat.in_hand = False
         previous = seat.regions.get("away")
         seat.regions["away"] = _union([previous, banner.box]) if previous else banner.box
 
@@ -1206,8 +1207,6 @@ class _Table:
                     away.append(_union([t.box for t in banners]))
                     seat.left_table = True
                     words = [t for t in words if not _is_away(t.text)]
-                    if not words:
-                        seat.in_hand = False
                 if words:
                     candidate = " ".join(t.text for t in words)
                     name_box = _union([t.box for t in words])
@@ -1237,7 +1236,6 @@ class _Table:
                 ]
                 if banners:
                     seat.left_table = True
-                    seat.in_hand = False
                     banner_box = _union([t.box for t in banners])
                     seat.regions["away"] = banner_box
                     if regions.away is None:
@@ -1265,8 +1263,6 @@ class _Table:
                     seats[i].in_hand = i in holders
         for seat in seats:
             self._look_at_plate(seat)
-            if seat.left_table:
-                seat.in_hand = False
         # Lo que no tiene ni nombre, ni fichas, ni cartas es una silla vacía. Si los demás enseñan su nombre,
         # un asiento sin nombre tampoco es un jugador (se leería un trozo de mesa como si lo fuera).
         named = any(s.name for s in seats)
