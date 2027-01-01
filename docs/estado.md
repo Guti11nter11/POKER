@@ -467,6 +467,33 @@ Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mes
 - **Falta (usuario):** probar en la mesa del amigo; si vuelve a salir un rival de más, pulsar «Guardar captura»
   en ese momento y pasar la imagen.
 
+### Turno sin consejo y fichas mal leídas (1 de enero, 15:45)
+
+- **Capturas del usuario:** en su turno (7♦5♠, 100/200, subida a 500) la página decía «Lo que veo en la mesa no
+  cuadra» sin más, y enseñaba ciegas, fichas y bote inventados. La lectura sin perfil de la app limpia era casi
+  buena; lo que fallaba:
+  - **La apuesta de 200 de la ciega grande** (encima y a la derecha de la placa, junto al círculo de nivel) se
+    tiraba como si fuera el círculo. Sin ella el seguidor deducía 50/100, un rival «igualando 500 con 395» y bote
+    1.100. `_badge`: el círculo es del tamaño de sus cifras (`side <= 1.5 * min(w, h)`).
+  - **Antes tras una subida:** el «Pozo total» lleva dentro lo apostado; lo que sobra (120) son antes. Ahora es
+    otra opción (coste 0,3) y gana la que explica el bote; puede ser también la apuesta de alguien que se
+    retiró, por eso no se da por hecho. Las fichas de salida llevan dentro los antes (`_paid`): salían 30 menos.
+  - **Fichas de Pavita1955 (mano A-Q):** leídas con dudas («4.577:»), su placa se emparejaba con el «50» del
+    círculo, que va encima del nombre. Las fichas van siempre debajo del nombre, y si solo se leen con dudas
+    se usan como último recurso.
+  - Resultado con la captura del turno: 100/200, ante 30, bote 920, las fichas de la pantalla, duda 0,5.
+- **Avisos:** la página y la ventanita dicen siempre «TE TOCA · igualar cuesta X» (y «sin consejo» si no lo hay),
+  con sonido al empezar el turno; si no entiende la mano: «En esta jugada no te fíes de Farol: decide tú».
+  Mientras comprueba otra lectura ya no pone «Esperando tu turno».
+- **Seguro:** «Volver a calibrar» guarda la mesa anterior en `mesa.anterior.json` en vez de borrarla.
+- 295 pruebas. Las capturas del usuario no se guardan en el repositorio (nombres reales); las pruebas nuevas usan
+  los mismos números con nombres inventados.
+- **Lista del amigo (opinión):** lo que de verdad falla es la lectura de cantidades y el seguimiento de la mano;
+  cada fallo arreglado hoy salió de una captura real, no de una lista. Diez asientos, jugadores que se van,
+  perfiles antiguos y pruebas de regresión ya estaban. El rendimiento va después: primero que acierte.
+- **Falta (usuario):** jugar con esta versión y pulsar «Guardar captura» cada vez que diga «no cuadra» o lea
+  mal unas fichas; con esas imágenes se arregla lo siguiente. Pendiente: botón para volver a la mesa anterior.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
@@ -479,7 +506,7 @@ Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mes
 
 ## Ramas y decisión de integración
 
-- Rama de desarrollo más avanzada: `farol/reloj-y-zonas` (últimas correcciones: `ff8d274`).
+- Rama de desarrollo más avanzada: `farol/reloj-y-zonas` (últimas correcciones: 1 de enero, 15:45).
 - Versiones anteriores: `farol/visual-provisional` y `farol/mejoras-rapidez-interfaz`.
 - Revisión antigua en borrador: PR #1 (https://github.com/Guti11nter11/POKER/pull/1), con base anterior. No se ha integrado en la rama base.
 - La ruta de uso actual es la captura visual local de la aplicación privada. La conexión POST /api/mesa queda como alternativa futura si el amigo puede integrarla.

@@ -100,6 +100,8 @@ def test_service_confirms_saves_and_reloads(tmp_path):
     assert again.profile == service.profile and again.status()["calibration"]["confirmed"]
     again.recalibrate()
     assert not again.profile.confirmed and not (tmp_path / "mesa.json").exists()
+    # La mesa de antes no se pierde: queda una copia por si la nueva sale peor.
+    assert Profile.load(tmp_path / "mesa.anterior.json") == service.profile
 
 
 def test_only_a_confirmed_profile_is_used(tmp_path):

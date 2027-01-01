@@ -211,7 +211,7 @@ class Service:
                 self._history.save()
             elif what == "mesa":
                 self.profile = Profile()
-                self._profile_path.unlink(missing_ok=True)
+                self._keep_old_profile()
                 self.calibrator.reset()
                 if self.pilot:
                     self._apply(self.pilot)
@@ -267,13 +267,19 @@ class Service:
             if changed:
                 profile.save(self._profile_path)
 
+    def _keep_old_profile(self) -> None:
+        """Antes de olvidar la mesa aprendida se guarda una copia en `mesa.anterior.json`: si la nueva sale peor,
+        se puede volver a la de antes renombrando el archivo. Solo se guarda la última."""
+        if self._profile_path.exists():
+            self._profile_path.replace(self._profile_path.with_name("mesa.anterior.json"))
+
     def recalibrate(self) -> None:
         """Olvida las zonas y vuelve a aprenderlas desde cero."""
         with self._lock:
             self.calibrator.reset()
             if self.profile.confirmed:
                 self.profile = Profile()
-                self._profile_path.unlink(missing_ok=True)
+                self._keep_old_profile()
         self._calibration_changed()
         self.notify(self.status())
 
