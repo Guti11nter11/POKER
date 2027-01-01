@@ -669,6 +669,21 @@ más conocidas con el motor:
 - `farol.wasm` recompilado. Rust: 37 + 24 pruebas; Python: 325.
 - **Siguiente:** punto 1 (premios), con los datos del usuario; después, los pendientes de la mesa.
 
+### Decidido para los premios del torneo (punto 1) (1 de enero, 22:05)
+
+- El usuario cambia de torneo a menudo: **no habrá datos por torneo**. Regla fija: **cobra el 10 % de los
+  inscritos**, con un reparto típico de torneo que crece hacia el primer puesto. La cantidad del bote no
+  importa: solo el reparto.
+- Su app enseña un recuadro (captura del usuario, 1 de enero): «Nivel actual: 1 (03:55)», «Bote total de
+  premios: 100 €», «Inscripción tardía: 58:53», «Mi posición: 18 / 199». De «Mi posición» salen tu puesto y los
+  que quedan; los inscritos serán el mayor número visto en ese torneo (durante la inscripción tardía aún sube).
+- **Pendiente de respuesta:** si ese recuadro se ve siempre mientras juega o solo al abrir un menú. Si no se ve
+  siempre, se escribirán a mano en los ajustes.
+- Idea para hacerlo: leer ese recuadro (o los ajustes) → cuántos cobran y cuánto falta para cobrar → con las
+  fichas de tu mesa y la media de los demás, un modelo de premios aproximado (con 199 jugadores no se puede el
+  cálculo exacto) que vuelva más caras las jugadas con all-in cerca de cobrar y en la mesa final. Lejos de
+  cobrar, seguir por fichas, que es casi lo mismo.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
