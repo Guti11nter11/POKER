@@ -441,11 +441,35 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
   - **Falta:** que el usuario pulse «Volver a calibrar» (su mesa.json tiene zonas aprendidas con esos fallos),
     borre o renombre `tiempos.jsonl` y vuelva a medir. Sin tocar: «Carta alta: Rey» tapando tus fichas.
 
+## Correcciones posteriores — 1 de enero de 2027
+
+Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mesa real. La captura privada no se ha añadido al repositorio para no publicar nombres de jugadores.
+
+### Avisos «Salió de la mesa»
+
+- Se añade `Seat.left_table`, independiente de `Seat.in_hand`: abandonar la mesa no se confunde con foldear la mano actual.
+- `_is_away` reconoce «Salió de la mesa» con o sin espacios; el texto no se acepta como nombre.
+- `_mark_away_seats` relaciona el aviso con la placa situada debajo usando solapamiento horizontal y distancia vertical. Los avisos duplicados se asignan al mismo asiento y no crean jugadores.
+- En perfiles se añade la región opcional `SeatRegions.away`. Para perfiles antiguos se deriva de la región del nombre y se vigila como región de estado. El formato de `mesa.json` pasa a versión 3 y sigue aceptando perfiles anteriores.
+- La salida se aplica al abrir la mano siguiente. Si todavía hay cartas en el asiento, se conserva en la mano actual; no se fuerza `in_hand=False`.
+
+### Elementos de interfaz y límite de jugadores
+
+- «Casino» y variantes OCR frecuentes (`caslno`, `cas1no`) se excluyen como nombres. En perfiles antiguos, una región de nombre que contiene exclusivamente esa etiqueta se descarta.
+- Se crea `farol/limits.py` con `MAX_PLAYERS = 10`, alineado con `farol-core::game::MAXP`. El seguidor visual y el contrato de conexión utilizan el mismo límite: diez participantes en total, incluido el héroe.
+- Al iniciar una mano, el seguidor no cuenta como participante nuevo a un asiento marcado `left_table`, salvo que aún tenga cartas en la mano actual.
+
+### Pruebas y estado de validación
+
+- Pruebas nuevas para carteles con y sin espacios, avisos duplicados, exclusión de Casino, perfiles antiguos, diez jugadores, once jugadores, salida antes de la mano siguiente y salida durante una mano ya iniciada.
+- **GitHub Actions — Windows, commit `dd0fc12c94c310d9b2c2dffb0c209f4c60743931`: 264 pruebas aprobadas, 2 omitidas, 0 fallos.** También pasan la instalación en una carpeta con espacios y acentos y el arranque doble.
+- Esta validación cubre las pruebas automatizadas y las capturas guardadas en el repositorio. La calibración y la lectura de la aplicación privada todavía deben comprobarse en una sesión real; no se promete que una lectura OCR nunca pueda fallar.
+
 ## Prioridades siguientes
 
-1. Crear la calibración guiada para esta aplicación privada y comprobar que el perfil se guarda y reutiliza.
-2. Obtener una lectura local de capturas de esa aplicación; si el usuario no puede subir imágenes, ejecutar INICIAR.bat --leer "ruta/captura.png" y compartir el texto JSON resultante.
-3. Medir tiempos por etapa y comparar lectura automática frente a regiones de perfil confirmadas.
+1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
+2. Comprobar que Casino y otros controles de interfaz nunca generan asientos falsos; añadir variaciones de texto si el tema cambia.
+3. Medir de nuevo los tiempos con perfil confirmado y revisar las lecturas de apuestas/fichas en la mesa privada.
 4. Verificar los tamaños de apuesta disponibles y que las cantidades recomendadas se puedan ejecutar manualmente.
 5. Revisar visualmente las cuatro secciones de la página en distintos tamaños.
 6. Fijar dependencias/instalador y añadir comparación del artefacto WebAssembly generado.
@@ -453,8 +477,8 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
 
 ## Ramas y decisión de integración
 
-- Base de desarrollo revisada: farol/mejoras-rapidez-interfaz.
-- Mejoras de auditoría: farol/visual-provisional.
-- Revisión abierta en borrador: PR #1 (https://github.com/Guti11nter11/POKER/pull/1). No se ha integrado en la rama base.
+- Rama de desarrollo más avanzada: `farol/reloj-y-zonas` (commit de las correcciones actuales: `dd0fc12c94c310d9b2c2dffb0c209f4c60743931`).
+- Versiones anteriores: `farol/visual-provisional` y `farol/mejoras-rapidez-interfaz`.
+- Revisión antigua en borrador: PR #1 (https://github.com/Guti11nter11/POKER/pull/1), con base anterior. No se ha integrado en la rama base.
 - La ruta de uso actual es la captura visual local de la aplicación privada. La conexión POST /api/mesa queda como alternativa futura si el amigo puede integrarla.
 - Mantener el aviso visible para los participantes y enviar únicamente las cartas del héroe en cualquier futura integración estructurada.
