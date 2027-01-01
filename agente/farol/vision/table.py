@@ -62,10 +62,10 @@ def _away_score(banner: SeenText, plate: Box) -> float | None:
         return None
     height = max(1, plate.h, banner.box.h)
     vertical = py - by
-    if vertical > 6 * height:
+    if vertical > 4 * height:
         return None
     overlap = min(banner.box.x + banner.box.w, plate.x + plate.w) - max(banner.box.x, plate.x)
-    if overlap < 0.35 * min(banner.box.w, plate.w):
+    if overlap < 0.75 * min(banner.box.w, plate.w):
         return None
     horizontal = abs(bx - px)
     return horizontal / max(1.0, (banner.box.w + plate.w) / 2) + 0.15 * vertical / max(1.0, 6 * height)
@@ -146,7 +146,7 @@ def _is_away(text: str) -> bool:
     """Reconoce el aviso aunque OCR una las palabras o pierda los espacios."""
     plain = _plain(text)
     compact = re.sub(r"[^a-z0-9]", "", plain)
-    return bool(_AWAY.search(plain) or compact in {"salio", "saliodelamesa"})
+    return bool(_AWAY.search(plain) or compact == "saliodelamesa")
 
 
 def _is_ui_label(text: str) -> bool:
