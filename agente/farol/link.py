@@ -16,11 +16,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .brain import Brain, BrainError
+from .limits import MAX_PLAYERS
 from .pilot import THINK, Options, settled
 from .storage import Rivals
 
 ACTIONS = "fxcr"
-MAX_PLAYERS = 9
+MAX_PLAYERS = MAX_PLAYERS
 
 #: Tiempo máximo de cálculo continuo antes de ceder el motor a una nueva actualización de la mesa.
 #: Brain serializa las llamadas; una tanda corta evita que un POST de la partida espere 120 ms.
