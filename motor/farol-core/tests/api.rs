@@ -388,3 +388,26 @@ fn says_which_rival_styles_it_used() {
     assert!(known.contains("Tengo en cuenta cómo juega J1 (visto en 20 manos)"), "{known}");
     assert!(!known.contains("aún sé poco"), "{known}");
 }
+
+/// Con 10 ciegas, como en las tablas de empuje de los libros de torneo: todo o nada, nunca a medias.
+#[test]
+fn few_blinds_is_all_or_nothing() {
+    let spots = [("UTG", 3, ""), ("HJ", 2, "f"), ("CO", 1, "f f"), ("BTN", 0, "f f f"), ("SB", 5, "f f f f")];
+    let act = |b: usize, before: &str, cards: &str| {
+        let h = hand(&[200; 6], b, cards, "", before);
+        let d = ask(json!({ "op": "think", "hand": h, "opts": { "seed": 7, "samples": 6000 } })).unwrap();
+        d["action"].as_str().unwrap().to_string()
+    };
+    for (pos, b, before) in spots {
+        for cards in ["Ah Kd", "9c 9d", "Ac Td", "Kh Qd", "6c 6d"] {
+            assert_eq!(act(b, before, cards), "r200", "{pos} {cards}");
+        }
+        for cards in ["7c 2d", "9h 5d"] {
+            assert_eq!(act(b, before, cards), "f", "{pos} {cards}");
+        }
+    }
+    // Desde la ciega pequeña, solo contra la grande, se va con todo con muchas más manos.
+    for cards in ["Kc 5d", "Qh 6d", "Jc 7d", "Ah 2d", "8h 7h"] {
+        assert_eq!(act(5, "f f f f", cards), "r200", "SB {cards}");
+    }
+}

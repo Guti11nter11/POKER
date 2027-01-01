@@ -699,7 +699,8 @@ impl<'a> Tracker<'a> {
             .collect();
         let score = |i: usize| choices[i].ev + cfg.book_weight * pot as f32 * (choices[i].book + 0.02).ln();
         let alive = |&i: &usize| tally.alive[i];
-        let standard = (0..cands.len()).filter(alive).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
+        let mut standard = (0..cands.len()).filter(alive).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap();
+        standard = commit_or_shove(s, self.hero, s.bb, &choices, standard);
         let mut best = standard;
         if !cfg.style.is_standard() {
             let entering = s.street == PREFLOP && o.to_call > 0 && s.voluntary & bit(self.hero) == 0;
@@ -947,6 +948,29 @@ pub fn combo_cards(i: usize) -> [Card; 2] {
 }
 
 /// ¿Es la opción un all-in?
+/// Antes del flop, lo que queda a medias se cambia por todo o nada cuando rinde lo mismo dentro del error de
+/// la simulación: una subida que mete un tercio o más de tus fichas te ata al bote (si te suben, ya no puedes
+/// retirarte), y con 10 ciegas o menos pagar o subir poco solo te va dejando sin margen. Es la regla de «todo
+/// o nada» de los libros de torneo; si lo de en medio rinde claramente más (una trampa con ases), se respeta.
+pub fn commit_or_shove(s: &State, hero: u8, bb: i32, choices: &[Choice], best: usize) -> usize {
+    let me = hero as usize;
+    let chips = s.stack[me] + s.bet[me];
+    let b = &choices[best];
+    if s.street != PREFLOP || b.act == Act::Fold || is_all_in(s, b.act) {
+        return best;
+    }
+    let committing = matches!(b.act, Act::RaiseTo(x) if 3 * x >= chips);
+    if !committing && chips > 10 * bb {
+        return best;
+    }
+    let extreme = |c: &Choice| c.act == Act::Fold || (matches!(c.act, Act::RaiseTo(_)) && is_all_in(s, c.act));
+    let other = choices.iter().enumerate().filter(|(_, c)| extreme(c)).max_by(|a, b| a.1.ev.total_cmp(&b.1.ev));
+    match other {
+        Some((i, c)) if c.ev >= b.ev - 2.0 * c.se.max(b.se) => i,
+        _ => best,
+    }
+}
+
 pub fn is_all_in(s: &State, a: Act) -> bool {
     let p = s.to_act as usize;
     match a {
