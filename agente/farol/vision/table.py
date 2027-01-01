@@ -281,6 +281,38 @@ def _one_per_place(seats: list[Seat]) -> list[int]:
     return keep
 
 
+def profile_fits(regional: TableView, whole: TableView) -> bool:
+    """¿Sigue valiendo la mesa aprendida? Se compara lo leído por zonas con una lectura de la pantalla entera
+    de la misma imagen: si la mesa es la misma, las dos dicen lo mismo.
+
+    En otra mesa del torneo (o con la ventana movida) las zonas caen donde ya no hay nadie o sobre otra cosa:
+    Farol veía a un solo rival de seis, tomaba el bote por tu apuesta y decía «TE TOCA» con las casillas de
+    decidir por adelantado. Cada diferencia cuenta; con dos o más, la mesa ya no es la misma.
+    """
+    seen = [s for s in whole.seats if s.name]
+    if len(seen) < 2:
+        return True  # nada claro con lo que comparar
+
+    def same(a: str, b: str) -> bool:
+        a, b = _plain(a).replace(" ", ""), _plain(b).replace(" ", "")
+        return a == b or _edits(a, b) <= max(1, min(len(a), len(b)) // 4)
+
+    def close(a: float | None, b: float | None) -> bool:
+        return a is None or (b is not None and abs(a - b) <= max(0.02 * max(a, b), 0.011))
+
+    wrong = 0
+    for seat in seen:
+        mine = next((s for s in regional.seats if s.name and same(seat.name, s.name)), None)
+        if mine is None:
+            wrong += 1
+            continue
+        wrong += not close(seat.stack, mine.stack)
+        wrong += seat.bet > 0 and not close(seat.bet, mine.bet)
+    wrong += not close(whole.pot, regional.pot)
+    wrong += 2 * (whole.my_turn != regional.my_turn)
+    return wrong < 2
+
+
 def _edits(a: str, b: str) -> int:
     """Letras que hay que cambiar, poner o quitar para pasar de una palabra a la otra."""
     row = list(range(len(b) + 1))

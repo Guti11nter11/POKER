@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from drawn_table import standard_table
+from drawn_table import DrawnTable, standard_table
 
 from farol.calibration import Calibrator
 from farol.service import Service, _WithProfile
@@ -182,3 +182,47 @@ def test_the_table_is_saved_by_itself_once_settled(tmp_path, monkeypatch):
     service._learn(table.img, view)
     service._learn(table.img, view)
     assert service.profile.confirmed and (tmp_path / "mesa.json").exists()
+
+
+def _other_table():
+    """Otra mesa del torneo: la misma app, pero los rivales están en otros sitios."""
+    t = DrawnTable()
+    for i, code in enumerate(("Ah", "7d", "2c")):
+        t.card(code, 440 + 72 * i, 330)
+    t.card("Ks", 580, 560)
+    t.card("Kd", 645, 560)
+    t.text("Yo", 640, 665, 18)
+    t.text("1.960", 640, 688, 18)
+    t.player("Pepe", "3.100", 330, 150, bet="40")
+    t.player("Rosa", "1.500", 950, 150)
+    t.player("Teo", "2.250", 1130, 560)
+    t.text("Bote: 160", 640, 290)
+    t.text("Ciegas 10/20", 90, 20, 16)
+    t.button("Retirarse", 760, 750, (150, 40, 40))
+    t.button("Igualar 40", 930, 750, (40, 120, 60))
+    t.button("Subir a 80", 1100, 750, (190, 130, 30))
+    return t
+
+
+def test_a_learned_table_that_no_longer_fits_is_learned_again(tmp_path):
+    """Seguro: en otra mesa del torneo, la mesa aprendida leía un rival de seis y tomaba el bote por tu apuesta.
+    Una vez por mano se compara con la pantalla entera; si no casa, se guarda como anterior y se aprende otra vez."""
+    service = Service(folder=tmp_path)
+    table = standard_table()
+    reader = _WithProfile(table.reader(), service)
+    reader.interpret(table.img)
+    service.confirm_calibration()
+    said = []
+    service.notify = said.append
+    # En la misma mesa sigue valiendo.
+    reader.interpret(table.img)
+    assert service.profile.confirmed
+    # En otra mesa, no: se lee la pantalla entera, se avisa y se vuelve a aprender.
+    other = _other_table()
+    reader._reader = other.reader()
+    reader._checked = None
+    view = reader.interpret(other.img)
+    assert sorted(s.name for s in view.seats) == ["Pepe", "Rosa", "Teo"]
+    assert not service.profile.confirmed
+    assert (tmp_path / "mesa.anterior.json").exists()
+    assert any(m.get("type") == "error" and "ha cambiado" in m["message"] for m in said)

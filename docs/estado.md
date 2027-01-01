@@ -526,6 +526,24 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   `capturas/fallo-*.png` (la primera de cada racha) y el detalle en `registro/errores.txt`, y sigue mirando.
 - 317 pruebas.
 
+### La mesa aprendida no valía en otra mesa (1 de enero, 17:05)
+
+- Capturas del usuario en otra mesa del torneo (8 sitios, rivales en otras posiciones): la página veía a un solo
+  rival (jpa_palma) de seis, el repartidor en el héroe, el bote (696) como apuesta del héroe y «TE TOCA» cuando
+  eran las casillas de decidir por adelantado («○ RETIRARSE ○ IGUALAR», sin cantidad) y le tocaba a jpa_palma.
+  Sin perfil, las dos capturas se leen bien (bote 176/696, apuestas 40/80, luizJ reparte, no te toca): el fallo
+  era la mesa aprendida en la mesa anterior.
+- **Seguro nuevo (`_WithProfile._check_fit` + `profile_fits`):** una vez por mano (al ver tus cartas nuevas) se lee
+  también la pantalla entera y se compara con lo leído por zonas: jugadores que faltan, fichas, apuestas, bote y
+  «te toca» (vale doble). Con dos diferencias o más, `Service.table_changed`: guarda la mesa como anterior, avisa
+  en la página y la vuelve a aprender sola; esa lectura ya sale de la pantalla entera. Probado: con la mesa
+  aprendida de `tema2_mano_01` siguen valiendo las 13 capturas de esa mesa; con la aprendida en la mesa del turno,
+  la captura nueva se detecta como otra mesa.
+- Coste: una lectura entera más por mano.
+- Sin hacer: reconocer el circulito de las casillas de decidir por adelantado (ahora solo lo evita la barra del
+  turno del rival).
+- 318 pruebas.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

@@ -20,6 +20,7 @@ from .screen import SourceError, android_devices, monitors, open_source
 from .storage import JsonFile, Rivals, data_dir
 from .timing import clock
 from .vision.profile import Profile, SeatRegions
+from .vision.table import profile_fits
 
 DEFAULTS: dict[str, Any] = {
     "source": {"kind": "conexion", "page": None, "monitor": 1, "region": None, "serial": None},
@@ -267,6 +268,25 @@ class Service:
             if changed:
                 profile.save(self._profile_path)
 
+    def table_changed(self) -> None:
+        """La mesa aprendida ya no casa con lo que se ve: se guarda como anterior y se aprende otra vez sola."""
+        with self._lock:
+            if not self.profile.confirmed:
+                return
+            self._keep_old_profile()
+            self.profile = Profile()
+            self.calibrator.reset()
+        self.notify(
+            {
+                "type": "error",
+                "message": "La mesa ha cambiado (otra mesa, la ventana movida o gente en otros sitios): Farol la "
+                "vuelve a aprender solo y mientras lee la pantalla entera. Si la de antes era mejor, usa «Volver "
+                "a la mesa anterior».",
+            }
+        )
+        self._calibration_changed()
+        self.notify(self.status())
+
     def _keep_old_profile(self) -> None:
         """Antes de olvidar la mesa aprendida se guarda una copia en `mesa.anterior.json`: si la nueva sale peor,
         se vuelve a la de antes con «Volver a la mesa anterior». Solo se guarda la última."""
@@ -416,6 +436,8 @@ class _WithProfile:
 
     def __init__(self, reader: Any, service: Service):
         self._reader, self._service = reader, service
+        #: Mano (tus cartas) en la que ya se comprobó que la mesa aprendida sigue valiendo.
+        self._checked: tuple[str, ...] | None = None
 
     @property
     def profile(self) -> Profile | None:
@@ -429,9 +451,28 @@ class _WithProfile:
         if profile is None:
             # Mientras no hay mesa confirmada, cada lectura buena enseña dónde está cada cosa.
             self._service._learn(img, view)
-        elif view.learned and view.confidence >= 0.8:
+            return view
+        whole = self._check_fit(img, view)
+        if whole is not None:
+            return whole
+        if view.learned and view.confidence >= 0.8:
             self._service.improve_profile(view.learned)
         return view
+
+    def _check_fit(self, img: np.ndarray, view: Any):
+        """Seguro: una vez por mano se lee también la pantalla entera y se compara con lo leído por zonas. Si la
+        mesa aprendida ya no casa (otra mesa, otra ventana), se deja de usar y se aprende otra vez sola. Devuelve
+        la lectura entera si hay que quedarse con ella."""
+        hand = tuple(view.hole)
+        if len(hand) != 2 or hand == self._checked:
+            return None
+        self._checked = hand
+        whole = self._reader.interpret(img, None)
+        if profile_fits(view, whole):
+            return None
+        self._service.table_changed()
+        self._service._learn(img, whole)
+        return whole
 
     def ignore(self, regions: list[tuple]) -> None:
         """Zonas que cambian solas sin cambiar nada de lo que se lee (la barra del tiempo)."""
