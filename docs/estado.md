@@ -684,6 +684,25 @@ más conocidas con el motor:
   cálculo exacto) que vuelva más caras las jugadas con all-in cerca de cobrar y en la mesa final. Lejos de
   cobrar, seguir por fichas, que es casi lo mismo.
 
+### Hecho: premios del torneo (punto 1) (1 de enero, 22:45)
+
+- El recuadro se ve siempre (captura del usuario, ahora en `tests/capturas/tema2_datos_torneo_4.png`: «Mi
+  posición: 48 / 194», 7 rivales bien leídos). `read_standing` (vision/table.py) saca del recuadro tu puesto y
+  cuántos quedan, y «Posiciones pagadas» cuando sale (en `tema2_mano_01.png` ponía 60 de 197: ese torneo pagaba un
+  30 %). Se lee con la lectura de pantalla entera, una por mano; `TableView.standing`.
+- `farol/prizes.py` (`Tournament`): inscritos = el mayor número visto; cobran los que diga la app o, si no lo dice,
+  el 10 %; ciegas más bajas = otro torneo; sin recuadro en 10 minutos, por fichas. El piloto lo pasa al motor.
+- Motor, `prize.rs`: modelo de premios ICM (Malmuth-Harville) con tus fichas frente a la media de tu mesa, lo que
+  ganas sale de los demás, y al caer dentro de premios se cobra el puesto. Reparto 1/puesto^0,9. Cada mano
+  simulada se cuenta en premio. Riesgo (perder/doblar): 1,06 con 194 y 20 pagados; 1,55 con 30; 1,95 con 22;
+  1,0 cara a cara. Ejemplo (prueba `near_the_money_risks_less`): pagar un all-in de 20 ciegas con AK, sí lejos
+  de cobrar y no con 22 quedando y 20 cobrando; con QQ, sí. El consejo dice «Quedan 22 y cobran 20: perder tus
+  fichas te costaría 2,0 veces lo que ganas doblándolas, así que arriesgo menos en los all-in.».
+- Rust: 41 + 25 pruebas; Python: 330. `farol.wasm` recompilado.
+- **Siguiente:** que el usuario lo vea en un torneo real cerca de cobrar. Posibles mejoras: en la mesa final,
+  usar las fichas reales de todos en vez de la media; enseñar en la página «puesto 48/194 · cobran 20».
+  Pendientes de la mesa: ficha «D» amarilla, «ugg17», circulito de decidir por adelantado.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

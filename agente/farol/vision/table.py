@@ -126,6 +126,42 @@ _PANEL = re.compile(
     r"^(?:nivel actual|posiciones pagadas|plazas pagadas|stack (?:medio|promedio)|(?:menor|mayor) stack|"
     r"mi posicion|jugadores restantes|average stack|current level|my position|places paid|paid places)\b"
 )
+_PLACE = re.compile(r"^(?:mi posicion|my position)\b")
+_PAID = re.compile(r"^(?:posiciones pagadas|plazas pagadas|places paid|paid places)\b")
+_LEFT = re.compile(r"^(?:jugadores restantes|players left|remaining players)\b")
+_FRACTION = re.compile(r"(\d{1,5}) ?[/|il] ?(\d{1,5})$")
+_NUMBER = re.compile(r"(\d{1,5})$")
+
+
+def read_standing(texts: list[SeenText]) -> dict | None:
+    """Del recuadro de datos del torneo: tu puesto y cuántos quedan («Mi posición: 48/194») y, si la app lo
+    enseña, cuántos cobran («Posiciones pagadas: 10»). La cifra va en el mismo rótulo o a su derecha."""
+
+    def value(label: SeenText, pattern: re.Pattern) -> re.Match | None:
+        inline = pattern.search(_plain(label.text))
+        if inline:
+            return inline
+        row = [t for t in texts if t is not label and t.box.x > label.box.x + label.box.w // 2
+               and abs(_center(t.box)[1] - _center(label.box)[1]) < 0.7 * label.box.h]
+        for t in sorted(row, key=lambda t: t.box.x):
+            if found := pattern.search(_plain(t.text).replace(" ", "") if pattern is _FRACTION else _plain(t.text)):
+                return found
+        return None
+
+    found: dict = {}
+    for t in texts:
+        plain = _plain(t.text)
+        if _PLACE.match(plain) and (m := value(t, _FRACTION)):
+            rank, left = int(m[1]), int(m[2])
+            if 1 <= rank <= left:
+                found.update(rank=rank, left=left)
+        elif _PAID.match(plain) and (m := value(t, _NUMBER)) and int(m[1]) >= 1:
+            found["paid"] = int(m[1])
+        elif _LEFT.match(plain) and (m := value(t, _NUMBER)) and int(m[1]) >= 2 and "left" not in found:
+            found["left"] = int(m[1])
+    return found if "left" in found else None
+
+
 #: Lo que pone la app en el sitio propio.
 _ME = re.compile(r"\b(?:you|your|yo|tu|tus|mi|mis|my|me|hero|usted)\b")
 
@@ -579,6 +615,8 @@ class TableReader:
         self.plates_seen: tuple[str, ...] | None = None
         #: El recuadro de datos del torneo («Nivel actual», «Mi posición»…), visto en la última lectura entera.
         self.panel: Box | None = None
+        #: Lo último leído del recuadro del torneo (ver `read_standing`); se lee con la pantalla entera.
+        self.standing: dict | None = None
 
     def interpret(self, img: np.ndarray, profile: Profile | None = None) -> TableView:
         """Lee una captura RGB. Con un perfil usa sus regiones y busca por su cuenta lo que le falte.
@@ -588,6 +626,7 @@ class TableReader:
         height, width = img.shape[:2]
         table = _Table(self, img, (width, height), profile or Profile())
         view = table.read()
+        view.standing = self.standing
         if money_mode() == "centimos":
             _to_cents(view, self.bare)
             view.to_call = table._to_call()
@@ -612,6 +651,7 @@ class TableReader:
         por zonas."""
         labels = [t for t in texts if _PANEL.match(_plain(t.text))]
         self.panel = None
+        self.standing = read_standing(texts) if labels else None
         if len(labels) >= 2:
             box, line = _union([t.box for t in labels]), max(t.box.h for t in labels)
             wide = max(t.box.w for t in labels)

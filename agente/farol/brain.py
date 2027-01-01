@@ -79,17 +79,21 @@ class Brain:
         ranges: bool = False,
         raises: list[float] | None = None,
         style: dict | None = None,
+        prizes: dict | None = None,
     ) -> dict:
         """Simula la mano y dice qué hacer, o cómo va si es el turno de otro.
 
         Con `more` sigue sumando simulaciones a la última situación pensada, si es la misma.
         `raises` limita las subidas a esas cantidades; `None` deja elegir cualquiera. `style` es la manera
-        de jugar de los ajustes (`risk`, `bluffs`, `hands` y `friends`); sin ella, la estándar.
+        de jugar de los ajustes (`risk`, `bluffs`, `hands` y `friends`); sin ella, la estándar. `prizes`
+        (`left` y `paid`) hace que en torneo las fichas se cuenten en premio.
         """
         opts = {"samples": samples, "seed": random_seed(), "ranges": ranges, "raises": raises, "more": more}
         if style:
             opts["style"] = {k: style[k] for k in ("risk", "bluffs", "hands")}
             opts["friends"] = style["friends"]
+        if prizes:
+            opts["prizes"] = {"left": int(prizes["left"]), "paid": int(prizes["paid"])}
         return self.call("think", hand=hand, opts=opts)
 
     def warm_up(self) -> None:

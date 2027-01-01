@@ -6,6 +6,7 @@ from fake_app import FakeApp
 
 from farol import pilot as pilot_module
 from farol.pilot import Options, Pilot
+from farol.prizes import Tournament
 from farol.screen import SourceError
 from farol.storage import Rivals
 
@@ -240,6 +241,7 @@ def test_an_engine_error_while_pondering_does_not_stop_the_pilot():
     pilot = Pilot.__new__(Pilot)
     pilot.brain = Broken()
     pilot.options = type("O", (), {"style": {}})()
+    pilot.tournament = Tournament()
     table = {"view": {"over": False, "players": [{"folded": False}]}, "hand": {}}
     assert pilot._ponder(table) is None
 

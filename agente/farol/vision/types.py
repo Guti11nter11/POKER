@@ -94,3 +94,5 @@ class TableView:
     seen: dict[tuple[float, ...], tuple[str, list[Box]]] = field(default_factory=dict)
     #: Sitios nuevos que conviene apuntar en el perfil («seats.2.dealer», «hero_bet»…).
     learned: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    #: En torneo, del recuadro de datos: `rank` (tu puesto), `left` (cuántos quedan) y, si se ve, `paid`.
+    standing: dict | None = None

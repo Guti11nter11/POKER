@@ -20,6 +20,7 @@ import numpy as np
 
 from .brain import Brain, BrainError
 from .follower import Follower, Situation, Unsure, same_amount
+from .prizes import Tournament
 from .screen import Source, SourceError
 from .storage import Rivals
 from .timing import clock
@@ -100,6 +101,7 @@ class Pilot:
         self.brain = brain
         self.options = options or Options()
         self.follower = Follower(brain, rivals, self.options.blinds)
+        self.tournament = Tournament()
         #: La última captura que se leyó, y con qué se compara cada captura nueva.
         self.frame: np.ndarray | None = None
         self.frame_id = 0
@@ -211,6 +213,8 @@ class Pilot:
     def tick(self) -> float:
         """Mira la mesa y hace lo que toque. Devuelve los segundos hasta la siguiente mirada."""
         view = self._look()
+        hand = self.follower.hand
+        self.tournament.see(getattr(view, "standing", None), hand["bb"] if hand else None)
         if view.my_turn:
             return self._my_turn(view)
         self._new_turn()
@@ -303,7 +307,8 @@ class Pilot:
             style = self.options.style
             with clock.phase("motor"):
                 result = self.brain.think(
-                    hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style
+                    hand, samples=SAMPLES_PER_TICK, more=True, ranges=True, raises=raises, style=style,
+                    prizes=self.tournament.prizes(),
                 )
             clock.count("muestras", SAMPLES_PER_TICK)
             if settled(result) or time.monotonic() > end:
