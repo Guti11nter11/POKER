@@ -1244,10 +1244,10 @@ class _Table:
             fixed.append(regions)
 
         for banner in away:
-            # El cartel va justo encima de la placa de quien se ha ido.
+            # El aviso afecta a la siguiente mano; no equivale a retirarse de la mano actual.
             below = [s for s in seats if s.box.y + s.box.h / 2 > banner.y and _gap(s.box, banner)[0] < 0]
             if below:
-                min(below, key=lambda s: s.box.y - banner.y).in_hand = False
+                min(below, key=lambda s: s.box.y - banner.y).left_table = True
         lacking = {i: s.box for i, (s, r) in enumerate(zip(seats, fixed)) if not r.cards and s.in_hand is None}
         if lacking and self.regional:
             self._guess_cards(seats, fixed, lacking)
