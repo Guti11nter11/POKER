@@ -323,12 +323,6 @@ Hay 9 pasos. Los pasos 6 y 7 necesitan el visto bueno del usuario al diseño ant
     a aprender» esta vez y bajar la versión nueva.
   - Cierre: `BrainError: la carta As está repetida` en `Pilot._table` (`brain.view`). Arreglado: `_table`
     devuelve `None`, y el seguidor da «duda» si la misma carta sale dos veces (224 pruebas).
-  - **Otra modalidad (torneo) con otro tema** (`tema2_*.png`): mesa de 7, madera y tapete verde, dorsos
-    rojos, panel del torneo arriba a la izquierda («Nivel actual», «Bote total de premios: 50 €»,
-    «Inscripción tardía», «Mi posición: 52 / 149»), rótulo «SALIÓ DE LA MESA», insignias naranjas de
-    3 cifras, fichas con punto de miles. La otra modalidad es «partida rápida» (el tema espacial). La barra
-    del turno es verde y **amarilla/naranja cuando es tiempo extra**; no siempre es del mismo color.
-    Arreglado y probado con las 3 capturas (227 pruebas):
     - `_has_bar`: barra sin mirar el color (tira de color vivo sobre carril negro; entera, sin carril).
       Se mira también sin perfil (`_find_players`).
     - Si a un rival le corre la barra, no es tu turno: las casillas «○ RETIRARSE / ○ IGUALAR» de decidir
