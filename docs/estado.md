@@ -442,6 +442,31 @@ Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mes
 - **GitHub Actions — Windows, commit `dd0fc12c94c310d9b2c2dffb0c209f4c60743931`: 264 pruebas aprobadas, 2 omitidas, 0 fallos.** También pasan la instalación en una carpeta con espacios y acentos y el arranque doble.
 - Esta validación cubre las pruebas automatizadas y las capturas guardadas en el repositorio. La calibración y la lectura de la aplicación privada todavía deben comprobarse en una sesión real; no se promete que una lectura OCR nunca pueda fallar.
 
+### Revisión de la misma captura (1 de enero, tarde)
+
+- **Lo que enseñaba de verdad la captura:** los textos blancos grandes son los rivales que Farol creía ver
+  (`pilot._boxes`). Había 9: dos falsos («CASINO» y «SALIÓ DELAMESA», este con su recuadro sobre el cartel de
+  jelizondoh), más «KRISUNO 15028» y «Fernili8 704» con restos de las fichas. Con el héroe eran 10: por eso
+  saltaba el límite de 9. **Subir el límite a 10 no lo arreglaba**: dejaba pasar a dos rivales inventados.
+- Reproducido con la captura limpiada a mano (sin los rótulos de Farol; no se guarda en el repositorio por
+  los nombres) y un perfil con zonas malas. El código de la mañana ya quitaba el cartel entero y «CASINO», pero
+  **un trozo del cartel** («SALIÓ DELAMES», «DELAMESA», «1 SALIÓ DELAMES») seguía saliendo como jugador.
+- Arreglado (291 pruebas):
+  - `_is_away` reconoce trozos del cartel y letras mal leídas; `_is_ui_label`, «CASIN0», «GASINO» y
+    «Levantarse» (el desplegable de levantarse de la mesa).
+  - `_one_per_place`: dos asientos uno encima de otro y casi pegados son el mismo; se queda la placa con
+    nombre y fichas y hereda el aviso. Vale con perfil y sin perfil, y para los que se sientan después.
+  - El aviso leído en la zona de un nombre se da al jugador de la placa de debajo (`_mark_away_seats`); antes
+    podía quedarse en el asiento falso.
+  - `_clean_name` quita cifras sueltas detrás del nombre; `_join_pieces` une «LAP» + «4A».
+  - `_badge` con perfil: la apuesta de 75 de KRISUNO, a la altura del nombre y junto al círculo de nivel, se
+    tiraba como si fuera el círculo. Ahora el círculo tiene que ir más arriba que el nombre.
+  - Prueba real: `tema2_salio_mesa.png` con la zona sobre el cartel entero y sobre cada mitad.
+- **Sin arreglar (es OCR, no lógica):** en capturas pequeñas «Francisc177» sale «Francisc17» (el círculo tapa
+  el último 7) y «MASA02222» a veces «MASA02223». Con la mesa aprendida se leen mejor.
+- **Falta (usuario):** probar en la mesa del amigo; si vuelve a salir un rival de más, pulsar «Guardar captura»
+  en ese momento y pasar la imagen.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
@@ -454,7 +479,7 @@ Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mes
 
 ## Ramas y decisión de integración
 
-- Rama de desarrollo más avanzada: `farol/reloj-y-zonas` (commit de las correcciones actuales: `dd0fc12c94c310d9b2c2dffb0c209f4c60743931`).
+- Rama de desarrollo más avanzada: `farol/reloj-y-zonas` (últimas correcciones: `ff8d274`).
 - Versiones anteriores: `farol/visual-provisional` y `farol/mejoras-rapidez-interfaz`.
 - Revisión antigua en borrador: PR #1 (https://github.com/Guti11nter11/POKER/pull/1), con base anterior. No se ha integrado en la rama base.
 - La ruta de uso actual es la captura visual local de la aplicación privada. La conexión POST /api/mesa queda como alternativa futura si el amigo puede integrarla.
