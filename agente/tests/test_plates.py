@@ -10,7 +10,7 @@ from PIL import Image
 from farol.follower import Follower
 from farol.storage import Rivals
 from farol.vision.profile import Profile, SeatRegions
-from farol.vision.table import TableReader, _Table, pure_amount, without_orange
+from farol.vision.table import TableReader, _Table, _mark_away_seats, pure_amount, without_orange
 from farol.vision.types import Box, Seat, SeenText
 
 HERE = Path(__file__).parent / "capturas"
@@ -46,6 +46,29 @@ def test_real_plates(reader, name):
     seat = Seat(Box(x0, y0, x1 - x0, stack_t.box.y + stack_t.box.h - y0), stack=pure_amount(stack_t.text))
     _Table(reader, big, (big.shape[1], big.shape[0]), Profile())._look_at_plate(seat)
     assert (seat.in_hand, seat.acting) == (in_hand, acting)
+
+
+@pytest.mark.parametrize("text", ["Casino", "CASINO", "Casino 7", "CASlNO", "SALIÓ DE LA MESA", "SALIÓDELAMESA"])
+def test_interface_and_departure_texts_are_not_player_names(text):
+    assert not _Table._is_name(SeenText(text, Box(10, 10, 120, 18), 0.99))
+
+
+def test_away_banners_are_assigned_to_the_seat_below_without_duplicates():
+    seats = [
+        Seat(Box(100, 200, 110, 48), name="Ana", stack=200),
+        Seat(Box(500, 200, 110, 48), name="Luis", stack=200),
+    ]
+    # La app muestra un aviso pegado a la placa y, a veces, otro rótulo flotante más arriba.
+    texts = [
+        SeenText("SALIÓ DE LA MESA", Box(105, 155, 140, 18), 0.99),
+        SeenText("SALIÓDELAMESA", Box(112, 112, 150, 18), 0.95),
+    ]
+    _mark_away_seats(seats, texts)
+    assert seats[0].left_table and seats[0].in_hand is False
+    assert not seats[1].left_table
+    # Dos avisos del mismo jugador siguen siendo un único asiento.
+    assert len(seats) == 2
+    assert "away" in seats[0].regions
 
 
 def test_whole_table_at_showdown(reader):
