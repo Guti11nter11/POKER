@@ -150,8 +150,8 @@ def _is_away(text: str) -> bool:
 
 
 def _is_ui_label(text: str) -> bool:
-    """Elementos de interfaz conocidos que nunca son nombres de jugadores."""
-    return "casino" in _plain(text).split()
+    """Elementos de interfaz conocidos, tolerando los errores OCR más habituales de «Casino»."""
+    return any(word in {"casino", "caslno", "cas1no"} for word in _plain(text).split())
 
 
 def _mark_away_seats(seats: list[Seat], texts: list[SeenText]) -> None:
