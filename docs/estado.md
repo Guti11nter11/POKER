@@ -494,6 +494,27 @@ Trabajo realizado sobre `farol/reloj-y-zonas` tras revisar una captura de la mes
 - **Falta (usuario):** jugar con esta versión y pulsar «Guardar captura» cada vez que diga «no cuadra» o lea
   mal unas fichas; con esas imágenes se arregla lo siguiente. Pendiente: botón para volver a la mesa anterior.
 
+### Revisión independiente (1 de enero, tarde)
+
+Un revisor aparte (pedido por el usuario) repasó todo lo de hoy contra las capturas del repositorio y las del
+usuario. Confirmó que los cambios de lectura solo arreglan cosas (también to_die4 300, ívanadrian82 50 y los
+asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 pruebas):
+- Los filtros del cartel y de «CASINO» eran demasiado flojos: «Saliou», «Odelia», «Casini», «Casimo»… dejaban de
+  ser nombres. Ahora un trozo del cartel de menos de 8 letras tiene que casar tal cual, y «CASINO» solo admite la
+  primera letra cambiada o las lecturas vistas («CASIND»).
+- Fichas no vistas al abrir la mano: se suponían y nunca se corregían (`guessed` no se marcaba).
+- «Mi posición 89/148» del torneo salía como ciegas seguras (`read_blinds`): `tema2_mi_turno` acababa en «no
+  cuadra». Un «a/b» suelto ya solo vale si antes del flop alguien puso justo esa ciega.
+- «TE TOCA» seguía puesto sin captura («ciego»); y tras el primer pitido no volvía a sonar si Farol se rendía.
+- `_notice_dealer` no movía el ante de la ciega grande; `_join_pieces` pegaba «Fold»/«SB»; `_clean_name` cortaba
+  «Rival 3».
+- Seguros nuevos: si las fichas de la pantalla no cuadran con la mano entendida, aviso y +0,5 de duda
+  (`_stacks_apart`); aviso cuando se suponen antes tras una subida (y como mucho ¼ de ciega grande por
+  jugador); aviso de fichas leídas con dudas (`unsure_stacks`).
+- Botón «Volver a la mesa anterior» (`Service.restore_profile`, orden `calibrar_anterior`); intercambia las dos
+  mesas, así que se puede deshacer.
+- Sin hacer: una `FakeApp` con antes para jugar manos enteras con ellos.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
