@@ -626,6 +626,31 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   mano a mano (si no sube, pedir el registro: saldrá «No se ha podido aprender de la mano…»); 2) pendientes
   anteriores: ficha «D» amarilla, «ugg17», circulito de las casillas de decidir por adelantado.
 
+### Ideas de los libros clásicos frente a lo que ya hace Farol (1 de enero, 19:55)
+
+El usuario pasó dos listas de libros (Sklansky, Harrington, Janda, Acevedo, Miller, Tendler…) y pide que Farol
+no decida solo por el % de ganar. No se han leído los libros (no están ni se guardan aquí); se comparan sus ideas
+más conocidas con el motor:
+
+- **Ya lo hace:** rangos según lo que ha hecho cada rival (`agent.rs`, pensar en rangos y no en manos); simular
+  cómo responde cada rival, incluidas las retiradas (valor de farolear, de apostar por valor y lo que se gana en
+  calles siguientes, no solo el precio de pagar); plan entrenado jugando contra sí mismo, cerca del juego
+  equilibrado; contexto con posición, precio, profundidad de fichas y agresión (`ctx.rs`); ajuste a cada rival
+  por su perfil (juego explotador); aviso de pocas ciegas. Ejemplo real de la prueba: con 31 % de ganar y 40 %
+  necesario, aconseja apostar fuerte porque se retiran manos mejores.
+- **Falta (por orden):**
+  1. **Torneo: las fichas no valen lo mismo que el premio (ICM, Harrington/Snyder/«Endgame Poker Strategy»).**
+     Farol maximiza fichas. Cerca de cobrar o en la mesa final, perder todo cuesta más de lo que gana doblar.
+     Idea: un ajuste «Premios» (cuántos cobran y cuánto, jugadores que quedan) y, con él, pasar a valor de premio
+     las jugadas con all-in; sin ese dato, seguir como ahora. **Preguntar al usuario primero** si sus torneos
+     tienen premios y cuáles.
+  2. **Comprobar el «todo o nada» con pocas ciegas** contra las tablas de empuje conocidas (con 10 ciegas o
+     menos): pruebas que lo confirmen en varias posiciones.
+  3. **Explicar más motivos** en el consejo: posición («hablas el último»), lo que puede ganarse después (cuando
+     paga sin llegar al %) y el valor de que se retiren.
+  4. Si la app tiene torneos con recompensa por eliminar (bounties), tenerla en cuenta.
+- Después, los pendientes de la mesa: ficha «D» amarilla, «ugg17», circulito de decidir por adelantado.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
