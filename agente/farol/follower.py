@@ -191,7 +191,7 @@ class Follower:
 
     def _open(self, view: TableView) -> None:
         # Los avisos de salida identifican asientos que ya no participan en manos nuevas.
-        seats = [s for s in view.seats if not s.left_table]
+        seats = [s for s in view.seats if not (s.left_table and s.in_hand is not True)]
         if len(seats) != len(view.seats):
             view = replace(view, seats=seats)
         bets = [view.hero_bet, *(s.bet for s in seats)]
