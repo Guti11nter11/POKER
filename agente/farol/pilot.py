@@ -228,7 +228,9 @@ class Pilot:
         if not view.cards and not view.hole and not view.board:
             message = "No veo ninguna carta en la zona elegida."
         notes = [_sentence(problem)] if problem else []
-        table = self._table()
+        # Seguro: si la mano ya no se entiende, no se dibuja la de antes con cifras viejas (salían un bote de 300
+        # con 3.236 en la mesa y un rival de más). Mejor la mesa vacía y el aviso.
+        table = None if problem else self._table()
         message = self._waiting(view, table) or message
         analysis = None if problem else self._ponder(table)
         busy = bool(analysis) and not settled(analysis)

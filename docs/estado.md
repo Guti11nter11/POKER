@@ -544,6 +544,17 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   turno del rival).
 - 318 pruebas.
 
+### Mano que ya no se entiende (1 de enero, 17:17)
+
+- Captura tras retirarse el usuario (river Q♥3♥K♦5♦6♦, bote 3.236): la lectura sin perfil sale perfecta (6
+  rivales, fichas, bote, Ser77 con cartas), pero la página dibujaba una mano vieja: bote 300, fichas de antes, un
+  rival «G3d» con las fichas del héroe (3.962) y «HenrickAbr 120». El seguidor no podía explicar la mesa y la
+  página seguía enseñando la última mano reconstruida.
+- Arreglado: si el seguidor no entiende la mano (`Unsure`), no se dibuja la de antes; se enseña el aviso.
+- **Sin resolver:** de dónde sale «G3d». Hipótesis: con el héroe sin cartas (retirado), su placa se toma por un
+  rival (`_own_plate` se guía por las cartas propias). Hace falta la captura de ese momento («Guardar captura»).
+- Pendiente también: la ficha «D» junto a Ser77 no se detecta («No veo quién reparte»).
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
