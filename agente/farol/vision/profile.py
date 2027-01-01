@@ -17,9 +17,23 @@ if TYPE_CHECKING:
     import numpy as np
 
 #: Versión del formato de `mesa.json`. La 1 no tenía zonas a ignorar ni confirmación.
-VERSION = 2
+VERSION = 3
 #: Región relativa: x, y, ancho, alto.
 Region = tuple[float, float, float, float]
+
+
+def away_region(name: Region | None) -> Region | None:
+    """Zona de estado encima del nombre: ahí aparece «Salió de la mesa» en esta app.
+
+    Se deriva de la región ya calibrada para que los perfiles antiguos también puedan detectar
+    el aviso, sin obligar a recalibrar ni fijar coordenadas de pantalla.
+    """
+    if name is None:
+        return None
+    x, y, w, h = name
+    left, top = max(0.0, x - 0.45 * w), max(0.0, y - 5.5 * h)
+    right, bottom = min(1.0, x + 1.45 * w), min(1.0, y + 0.35 * h)
+    return (left, top, max(0.0, right - left), max(0.0, bottom - top))
 
 
 @dataclass
@@ -31,6 +45,8 @@ class SeatRegions:
     bet: Region | None = None
     cards: Region | None = None
     dealer: Region | None = None
+    #: Cartel de estado encima de la placa (p. ej. «Salió de la mesa»).
+    away: Region | None = None
 
 
 @dataclass
@@ -124,6 +140,9 @@ class Profile:
             out += [("texto", r) for r in (seat.name, seat.stack, seat.bet) if r]
             out += [("cartas", seat.cards)] if seat.cards else []
             out += [("repartidor", seat.dealer)] if seat.dealer else []
+            state = seat.away or away_region(seat.name)
+            if state:
+                out.append(("estado", state))
         out += [("ignorar", r) for r in self.ignore]
         return out
 
@@ -169,7 +188,7 @@ class Profile:
             buttons={k: cls.to_region(b.box, size, 0.3) for k, b in view.buttons.items()},
         )
         for seat in view.seats:
-            margins = {"name": 0.3, "stack": 0.4, "bet": 0.5, "cards": 0.05, "dealer": 0.2}
+            margins = {"name": 0.3, "stack": 0.4, "bet": 0.5, "cards": 0.05, "dealer": 0.2, "away": 0.1}
             profile.seats.append(
                 SeatRegions(**{k: cls.to_region(b, size, margins[k]) for k, b in seat.regions.items() if k in margins})
             )
