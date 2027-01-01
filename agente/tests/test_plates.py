@@ -456,3 +456,12 @@ def test_a_newcomer_dealing_does_not_stop_farol():
     reader.dealer_seen = (("As", "Kd"), Box(800, 310, 20, 20), 1)
     table._regional_dealer([newcomer], [SeatRegions()], [])
     assert newcomer.dealer and not table.view.learned
+
+
+def test_two_zones_on_the_same_plate_are_one_player():
+    """Una zona aprendida al lado de la placa de pataflex leía «patame»: dos jugadores en el mismo sitio."""
+    real = Seat(Box(90, 112, 62, 24), name="pataflex", stack=14432)
+    ghost = Seat(Box(55, 112, 60, 36), name="patame", stack=14432)
+    other = Seat(Box(285, 75, 60, 30), name="jugg17", stack=23270)
+    seats = [ghost, real, other]
+    assert [seats[i].name for i in _one_per_place(seats)] == ["pataflex", "jugg17"]

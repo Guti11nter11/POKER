@@ -585,6 +585,16 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
 - **Siguiente chat:** que el usuario pruebe la versión actual; si algo falla, pedirle `%APPDATA%\Farol\mesa.json`
   y la captura de «Guardar captura» (o `capturas/fallo-*.png` y `registro/errores.txt`).
 
+### Zona aprendida encima de otra placa (1 de enero, 17:45)
+
+- Ya con la versión nueva: una zona aprendida al lado de la placa de pataflex leía «patame» y salía un rival de
+  más; `profile_fits` no lo veía porque solo contaba los que faltaban.
+- `_stacked`: dos asientos cuyas cajas se pisan (¼ de la menor) son el mismo; gana el de nombre más largo.
+  `profile_fits` cuenta también los jugadores que solo salen por zonas. 325 pruebas; las 13 capturas de una misma
+  mesa siguen valiendo.
+- Pendiente: la ficha «D» amarilla de esta mesa no se detecta («No veo quién reparte»); «jugg17» sale «ugg17» con
+  la mesa aprendida (zona del nombre un poco corta por la izquierda).
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

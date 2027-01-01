@@ -258,6 +258,10 @@ def _stacked(a: Box, b: Box) -> bool:
     """Dos asientos uno encima del otro y casi pegados son el mismo sitio: lo de arriba es un cartel o un rótulo
     sobre la placa («SALIÓ DE LA MESA»). Entre dos jugadores de verdad siempre cabe por lo menos su avatar."""
     overlap = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
+    tall = min(a.y + a.h, b.y + b.h) - max(a.y, b.y)
+    # Dos zonas que se pisan (una aprendida al lado de la placa leía «patame» de «pataflex»): el mismo sitio.
+    if overlap > 0 and tall > 0 and overlap * tall >= 0.25 * min(a.w * a.h, b.w * b.h):
+        return True
     if overlap < 0.5 * min(a.w, b.w):
         return False
     gap = max(a.y, b.y) - min(a.y + a.h, b.y + b.h)
@@ -269,7 +273,8 @@ def _one_per_place(seats: list[Seat]) -> list[int]:
     (los carteles van encima de la placa). Quien se queda hereda el aviso de salida del otro."""
     def worth(i: int) -> tuple:
         s = seats[i]
-        return (s.name is not None and s.stack is not None, s.stack is not None, s.name is not None, s.box.y)
+        named = len(s.name or "")
+        return (s.name is not None and s.stack is not None, s.stack is not None, s.name is not None, named, s.box.y)
 
     keep = list(range(len(seats)))
     for i in sorted(keep, key=worth):
@@ -308,6 +313,8 @@ def profile_fits(regional: TableView, whole: TableView) -> bool:
             continue
         wrong += not close(seat.stack, mine.stack)
         wrong += seat.bet > 0 and not close(seat.bet, mine.bet)
+    # Y al revés: un jugador que solo sale por zonas es una zona que cae donde no hay nadie (o sobre otra placa).
+    wrong += sum(1 for s in regional.seats if s.name and not any(same(s.name, w.name) for w in seen))
     wrong += not close(whole.pot, regional.pot)
     wrong += 2 * (whole.my_turn != regional.my_turn)
     return wrong < 2
