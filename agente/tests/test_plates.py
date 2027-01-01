@@ -78,6 +78,10 @@ def test_interface_and_departure_texts_are_not_player_names(text):
         "GASINO",
         "CAS1NO",
         "Levantarse",
+        "SALIO DE",
+        "DELAMFSA",
+        "SALIÓ DELAMFS",
+        "CASIND",
     ],
 )
 def test_pieces_of_the_banner_and_app_labels_are_not_names(text):
@@ -85,7 +89,29 @@ def test_pieces_of_the_banner_and_app_labels_are_not_names(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["jelizondoh", "MASA02222", "LAPA4A", "Francisc177", "Rosalio7", "Salvador", "Delamar", "KRISUNO"]
+    "text",
+    [
+        "jelizondoh",
+        "MASA02222",
+        "LAPA4A",
+        "Francisc177",
+        "Rosalio7",
+        "Salvador",
+        "Delamar",
+        "KRISUNO",
+        # Nombres de verdad parecidos al cartel o a «CASINO»: con una letra de margen desaparecían de la mesa.
+        "Saliou",
+        "Salido",
+        "Odelia",
+        "Delamo",
+        "Casio",
+        "Casini",
+        "Casano",
+        "Cosino",
+        "Casina",
+        "Casimo",
+        "Caino",
+    ],
 )
 def test_real_names_are_still_names(text):
     assert _Table._is_name(SeenText(text, Box(10, 10, 90, 18), 0.99))
@@ -96,6 +122,10 @@ def test_stack_digits_after_the_name_are_dropped():
     assert _clean_name("Fernili8 704") == "Fernili8"
     assert _clean_name("Gutinter12") == "Gutinter12"
     assert _clean_name("007") == "007"
+    # Un número corto puede ser parte del nombre: «Rival 3», «Ana 23».
+    assert _clean_name("Rival 3") == "Rival 3"
+    assert _clean_name("Ana 23") == "Ana 23"
+    assert _clean_name("Pepe 1.500") == "Pepe"
 
 
 def test_a_name_split_in_two_pieces_is_joined():
@@ -109,6 +139,9 @@ def test_a_name_split_in_two_pieces_is_joined():
         SeenText("AB", Box(300, 367, 20, 18), 1.0),
     ]
     assert [t.text for t in _join_pieces(near)] == ["jelizondoh", "D", "75", "AB"]
+    # Ni un estado de la placa: «Ana» + «Fold» no es «AnaFold».
+    fold = [SeenText("Ana", Box(0, 0, 30, 18), 1.0), SeenText("Fold", Box(34, 0, 30, 18), 1.0)]
+    assert [t.text for t in _join_pieces(fold)] == ["Ana", "Fold"]
 
 
 def test_a_zone_on_top_of_a_plate_is_not_another_player():

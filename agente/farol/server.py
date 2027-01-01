@@ -194,6 +194,7 @@ class Server:
                 "olvidar": lambda: s.forget(data["what"]),
                 "calibrar_ok": s.confirm_calibration,
                 "calibrar_otra": s.recalibrate,
+                "calibrar_anterior": s.restore_profile,
             }
             if order not in actions:
                 raise ValueError("orden desconocida")

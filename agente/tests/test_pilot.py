@@ -170,6 +170,26 @@ def test_blind_source(brain, tmp_path):
     assert told[-1]["phase"] == "ciego" and "móvil" in told[-1]["message"]
 
 
+def test_the_page_is_told_when_it_is_my_turn_and_not_when_blind(brain, tmp_path):
+    """«TE TOCA» sale en tu turno haya consejo o no, con lo que cuesta seguir. Si se pierde la captura, la última
+    lectura ya no vale: la página no puede seguir diciendo que te toca."""
+    pilot, source, told, _ = make(brain, tmp_path)
+    source.app.new_hand()
+    while not source.view.my_turn and source.app.step():
+        source.refresh()
+    assert source.view.my_turn
+    pilot.tick()
+    assert told[-1]["turn"] and told[-1]["to_call"] == source.view.to_call
+
+    def broken():
+        pilot.stop()
+        raise SourceError("No encuentro el móvil.")
+
+    source.grab = broken
+    pilot.run()
+    assert told[-1]["phase"] == "ciego" and not told[-1]["turn"] and told[-1]["to_call"] is None
+
+
 def test_changing_the_style_mid_turn_thinks_again(brain, tmp_path):
     pilot, _source, told, _ = make(brain, tmp_path)
     for _ in range(4):

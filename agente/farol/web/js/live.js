@@ -31,7 +31,7 @@ export class Live {
   #floating = null;
   #style = styleBar();
   #frame = { shown: -1, loading: false };
-  #alarmed = false; #said = null; #drawn = null;
+  #alarmed = ''; #said = null; #drawn = null;
   onHistory = () => {};
 
   constructor(root, makeTable) {
@@ -305,8 +305,8 @@ export class Live {
     this.#drawAnalysis(p);
     this.#floating?.update({ ...p, message: ui.guide.textContent }, order, verdict);
     if (p.size) this.#drawPicture();
-    // Suena al empezar tu turno y cuando Farol duda: la persona estará mirando la app, no esta página.
-    this.#warn(Boolean(p.turn) || ALARM.includes(p.phase));
+    // Suena al empezar tu turno y otra vez si Farol se rinde o pierde la mesa: la persona mira la app, no esta página.
+    this.#warn(ALARM.includes(p.phase) ? 'alarma' : p.turn ? 'turno' : '');
     if (hasAdvice && stable) {
       if (order !== this.#said && store.get('directo.voz', false)) speak(order);
       this.#said = order;
@@ -394,23 +394,25 @@ export class Live {
   #drawCalibration(c) {
     const paper = this.#ui?.calibration;
     if (!paper || !c) return;
-    const shape = JSON.stringify([c.confirmed, c.ready, c.missing]);
+    const shape = JSON.stringify([c.confirmed, c.ready, c.missing, c.previous]);
     if (shape === this.#calibrated) return;
     this.#calibrated = shape;
     const button = (label, order, main = false) => el('button', { type: 'button', class: main ? 'principal' : 'secundario', onclick: () => this.#send({ do: order }) }, label);
     const picture = () => el('div', { class: 'mirilla' }, el('img', { alt: 'Captura de la mesa con las zonas que mira Farol', src: `/api/calibracion.jpg?v=${Date.now()}` }));
     const legend = el('p', { class: 'comentario' }, 'Verde: cartas. Amarillo: textos (bote, nombres, fichas y apuestas). Azul: botones. Morado: repartidor. Rojo: zonas que no mira.');
     const title = el('h3', {}, 'Calibración de la mesa');
+    // Si la mesa nueva sale peor, se vuelve a la de antes (Farol guarda la última al recalibrar).
+    const back = c.previous ? [button('Volver a la mesa anterior', 'calibrar_anterior')] : [];
     if (c.confirmed) {
       paper.replaceChildren(title, el('p', {}, 'Mesa aprendida y guardada: Farol mira solo esas zonas y añade solo a quien se siente. No hace falta volver a calibrar.'),
-        el('div', { class: 'pie' }, button('Volver a calibrar', 'calibrar_otra')));
+        el('div', { class: 'pie' }, ...back, button('Volver a calibrar', 'calibrar_otra')));
     } else if (c.ready) {
       paper.replaceChildren(title, el('p', {}, 'Farol ya sabe dónde está cada cosa y en unos segundos lo guardará solo. Si quieres, mira si las cajas caen en su sitio:'), picture(), legend,
-        el('div', { class: 'pie' }, button('Volver a aprender', 'calibrar_otra'), button('Está bien', 'calibrar_ok', true)));
+        el('div', { class: 'pie' }, ...back, button('Volver a aprender', 'calibrar_otra'), button('Está bien', 'calibrar_ok', true)));
     } else {
       const missing = c.missing.length ? `Falta ver: ${c.missing.join(', ')}.` : 'Esperando una mano en la que se vea bien la mesa.';
       paper.replaceChildren(title, el('p', {}, 'Aprendiendo tu mesa. Juega con normalidad: no tienes que hacer nada.'), el('p', { class: 'comentario' }, missing),
-        el('div', { class: 'pie' }, button('Empezar de cero', 'calibrar_otra')));
+        el('div', { class: 'pie' }, ...back, button('Empezar de cero', 'calibrar_otra')));
     }
   }
 
@@ -442,10 +444,14 @@ export class Live {
       : 'No veo cartas boca arriba.';
   }
 
-  /** Un aviso sonoro corto, porque la persona estará mirando la app y no esta página. */
-  #warn(on) {
-    if (on && !this.#alarmed && store.get('directo.sonido', true)) beep();
-    this.#alarmed = on;
+  /** Un aviso sonoro corto, porque la persona estará mirando la app y no esta página. Suena cada vez que cambia
+   *  a algo que pide atención («turno», «alarma»); dos seguidos, si es una alarma. */
+  #warn(why) {
+    if (why && why !== this.#alarmed && store.get('directo.sonido', true)) {
+      beep();
+      if (why === 'alarma') setTimeout(beep, 220);
+    }
+    this.#alarmed = why;
   }
 
   // --- Ajustes ------------------------------------------------------------------------------------

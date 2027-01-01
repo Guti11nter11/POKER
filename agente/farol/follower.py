@@ -59,10 +59,20 @@ LABELLED = re.compile(
 PLAIN = re.compile(rf"^\D{{0,8}}({NUMBER})\s*/\s*({NUMBER})\D{{0,6}}$")
 
 
-def read_blinds(texts: list[str]) -> tuple[float, float] | None:
-    """Busca un rótulo del tipo «Ciegas 10/20» entre los textos de la mesa."""
-    for pattern in (LABELLED, PLAIN):
+#: Rótulos con «a/b» que no son ciegas: el puesto en el torneo, los jugadores que quedan, las plazas pagadas.
+_NOT_BLINDS = re.compile(r"posici|position|jugador|player|restante|quedan|plaza|pagad|paid|mesa|table", re.IGNORECASE)
+
+
+def read_blinds(texts: list[str], plain: bool = True) -> tuple[float, float] | None:
+    """Busca un rótulo del tipo «Ciegas 10/20» entre los textos de la mesa.
+
+    Con `plain`, vale también un «10/20» suelto. Eso es solo una pista: en el torneo, «Mi posición 89/148» salía
+    como ciegas de 89/148 y Farol se callaba en tu turno.
+    """
+    for pattern in (LABELLED, PLAIN) if plain else (LABELLED,):
         for text in texts:
+            if pattern is PLAIN and _NOT_BLINDS.search(text):
+                continue
             if m := pattern.search(text):
                 sb, bb = parse_amount(m[1]), parse_amount(m[2])
                 if sb and bb and 1.4 <= bb / sb <= 3.1:
@@ -111,6 +121,8 @@ class Follower:
         self._start: dict | None = None
         #: La mano se empezó a seguir antes del flop: las fichas de salida llevan dentro los antes.
         self._opened_preflop = False
+        #: Los antes se han deducido del bote después de una subida: se avisa de que son una suposición.
+        self._antes_guessed = False
         #: La última mano que se dio por terminada.
         self.closed: dict | None = None
         #: Quién puede ser el repartidor, del más al menos probable. Solo uno si se ha visto su ficha.
@@ -242,10 +254,12 @@ class Follower:
         self.players = []
         for i, stack in enumerate(seen):
             name = "Tú" if i == 0 else self._name(seats[i - 1], i)
-            if stack is None:
+            guessed = stack is None
+            if guessed:
+                # No se ven: se supone lo de antes o lo normal en la mesa, y se corrige en cuanto se vean.
                 stack = previous.get(name, typical)
             start = max(stack + bets[i] + spent[i] + paid[i], bb)
-            self.players.append(Player(name, None if i == 0 else seats[i - 1].box.center, start))
+            self.players.append(Player(name, None if i == 0 else seats[i - 1].box.center, start, guessed))
         self.opened += 1
         self._start = {
             "players": [{"name": p.name, "stack": round(p.stack, 2)} for p in self.players],
@@ -260,8 +274,13 @@ class Follower:
 
     def _possible_blinds(self, view: TableView, bets: list[float]) -> dict[tuple[float, float], float]:
         """Las ciegas que se saben seguro o, si no, las que podrían ser."""
-        if sure := self.fixed_blinds or read_blinds([t.text for t in view.texts]):
+        texts = [t.text for t in view.texts]
+        if sure := self.fixed_blinds or read_blinds(texts, plain=False):
             return {sure: 0.0}
+        # Un «a/b» suelto solo manda si antes del flop alguien ha puesto justo una de esas ciegas.
+        hint = read_blinds(texts)
+        if hint and not view.board and any(b and (same_amount(b, hint[0]) or same_amount(b, hint[1])) for b in bets):
+            return {hint: 0.0}
         if not view.board:
             return blinds_from_bets(bets, self.blinds)
         return {self.blinds: 0.0} if self.blinds else {}
@@ -289,8 +308,12 @@ class Follower:
             extras = {True: [view.pot - sum(bets)], False: [view.pot], None: [view.pot - sum(bets), view.pot]}[
                 self._pot_has_bets
             ]
+        self._antes_guessed = raised
         for extra in extras:
-            if 0.01 < extra <= 0.6 * bb * len(bets):
+            # Tras una subida, un ante de más de un cuarto de ciega grande por jugador no es creíble: sería
+            # cualquier resto del bote (salía 116 por jugador con 100/200).
+            most = (0.25 if raised else 0.6) * bb * len(bets)
+            if 0.01 < extra <= most:
                 antes = {"bb_ante": bb} if same_amount(extra, bb) else {"ante": round(extra / len(bets), 2)}
                 return [({}, 0.0), (antes, 0.3)] if raised else [(antes, 0.0)]
         return [({}, 0.0)]
@@ -349,8 +372,7 @@ class Follower:
         # Si no pertenece a ninguno de los jugadores de esta mano, no puede emparejarse con otro.
         limit = min(gaps) / 2 if gaps else max((max(s.box.w, s.box.h) for s in view.seats), default=0) * 1.5
         free = [
-            s for s in free
-            if not s.left_table or any(_distance(s.box.center, center) <= limit for center in centers)
+            s for s in free if not s.left_table or any(_distance(s.box.center, center) <= limit for center in centers)
         ]
         for i, center in enumerate(centers, 1):
             near = min(free, key=lambda s: _distance(s.box.center, center), default=None)
@@ -453,14 +475,36 @@ class Follower:
         if not view.my_turn:
             return None
         notes = [note] if note else []
+        # Seguro: si las fichas que se ven no son las que quedan según la mano entendida, algo se ha leído o
+        # entendido mal. Se duda más (primero se comprueba otra lectura) en vez de aconsejar con datos malos.
+        apart = [] if over else self._stacks_apart(after, stacks)
+        if apart:
+            doubt += 0.5
+            self.doubt = round(doubt, 2)
+            notes.append(f"Las fichas de {', '.join(apart)} no cuadran con lo que ha pasado en la mano.")
         if doubt >= 1:
             notes.append("Alguna cantidad de la mesa no se ve bien.")
+        if self._antes_guessed and (self.hand.get("ante") or self.hand.get("bb_ante")):
+            each = self.hand.get("ante") or self.hand.get("bb_ante")
+            notes.append(f"Cuento {each:g} de ante por jugador para que cuadre el bote.")
         if self._rough:
             notes.append(
                 f"No he visto las ciegas y calculo a ojo que son {self.hand['sb']:g}/{self.hand['bb']:g}. "
                 "Puedes escribirlas en los ajustes."
             )
         return Situation(self._with_profiles(self.hand), after, round(doubt, 2), notes)
+
+    def _stacks_apart(self, after: dict, stacks: list[float | None]) -> list[str]:
+        """Quién tiene en la pantalla otras fichas que las que le quedan según la mano entendida."""
+        bb = self.hand["bb"]
+        out = []
+        for i, (seen, player) in enumerate(zip(stacks, after["players"])):
+            if seen is None:
+                continue
+            left = player["stack"]
+            if abs(seen - left) > max(bb, 0.03 * max(seen, left)):
+                out.append("ti" if i == 0 else self.players[i].name)
+        return out
 
     @staticmethod
     def _turn(view: TableView, seats: list[Seat | None]) -> int | None:
@@ -495,7 +539,17 @@ class Follower:
         if len(seen) == 1 and self._dealers != seen:
             self._dealers = seen
             if self._start["button"] != seen[0]:
+                # Con ante de ciega grande, lo pagó otro asiento: sus fichas de salida cambian con el repartidor.
+                n = len(self._start["players"])
+                old = self._paid(self._start, self._start["button"], n)
+                new = self._paid(self._start, seen[0], n)
                 self._start["button"] = seen[0]
+                for i, (o, w) in enumerate(zip(old, new)):
+                    if o != w:
+                        stack = round(self._start["players"][i]["stack"] - o + w, 2)
+                        self.players[i].stack = stack
+                        for hand in (self._start, self.hand):
+                            hand["players"][i]["stack"] = stack
                 self.hand = {**self._start, "players": self.hand["players"]}
 
     def _pot_error(self, after: dict, view: TableView, bets: list[float]) -> float:

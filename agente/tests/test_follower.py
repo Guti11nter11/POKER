@@ -2,6 +2,7 @@
 
 import copy
 import random
+from dataclasses import replace
 
 import pytest
 from fake_app import FakeApp
@@ -195,6 +196,9 @@ def test_blinds():
     assert read_blinds(["Blinds 1.000/2.000 Ante 200"]) == (1000, 2000)
     assert read_blinds(["0,05 / 0,10 €"]) == (0.05, 0.1)
     assert read_blinds(["12/30/2026", "Ana 1/2 manos ganadas esta semana"]) is None
+    # El puesto en el torneo no son las ciegas.
+    assert read_blinds(["Mi posición: 89/148"]) is None
+    assert read_blinds(["Jugadores restantes 52/149"]) is None
     options = blinds_from_bets([0, 25, 50, 150])
     assert min(options, key=options.get) == (25, 50)
     options = blinds_from_bets([0, 25, 50, 150], known=(10, 20))
@@ -313,3 +317,40 @@ def test_a_folded_bet_is_not_taken_for_antes(brain, follower):
             action = hero_policy(rng, app.state)
             app.apply(action)
             follower.acted(action)
+
+
+def test_a_stack_not_seen_at_the_start_is_corrected_when_seen(brain, tmp_path):
+    """Si al abrir la mano no se leen las fichas de un rival, se suponen; en cuanto se ven, mandan las de la
+    pantalla. Antes se quedaba con 4.000 cuando tenía 800 y aconsejaba con un rival cinco veces más grande."""
+
+    def seats(ana):
+        return [
+            Seat(Box(30, 330, 60, 30), name="Ana", stack=ana, bet=100, in_hand=True),
+            Seat(Box(310, 115, 60, 30), name="Bea", stack=3000, bet=200, in_hand=True),
+            Seat(Box(590, 350, 60, 30), name="Eva", stack=5000, in_hand=False),
+        ]
+
+    follower = Follower(brain, Rivals(tmp_path / "rivales.json"))
+    follower.update(TableView(hero_dealer=True, hole=["7d", "5s"], pot=300, hero_stack=4000, seats=seats(None)))
+    assert follower.players[1].guessed
+    view = TableView(hero_dealer=True, hole=["7d", "5s"], pot=300, hero_stack=4000, my_turn=True, to_call=200)
+    follower.update(replace(view, seats=seats(800)))
+    assert brain.view(follower.hand)["players"][1]["stack"] == 800
+
+
+def test_stacks_that_do_not_match_the_hand_raise_doubt(brain, tmp_path):
+    """Seguro: si las fichas de la pantalla no son las que quedan según la mano entendida, se avisa y se duda
+    más, para no aconsejar con datos malos."""
+    seats = [
+        Seat(Box(30, 330, 60, 30), name="Ana", stack=1000, bet=200, in_hand=True),
+        Seat(Box(590, 350, 60, 30), name="Eva", stack=5000, in_hand=False, dealer=True),
+    ]
+    follower = Follower(brain, Rivals(tmp_path / "rivales.json"))
+    view = TableView(hole=["7d", "5s"], pot=300, hero_stack=4000, hero_bet=100, my_turn=True, to_call=100, seats=seats)
+    calm = follower.update(view)
+    assert not any("no cuadran" in n for n in calm.notes)
+    # Misma mano, pero ahora Ana enseña 400 fichas sin haber apostado más: algo se ha leído mal.
+    seats[0].stack = 400
+    worried = follower.update(view)
+    assert any("Ana" in n and "no cuadran" in n for n in worried.notes)
+    assert worried.doubt >= 0.5 > calm.doubt

@@ -102,6 +102,18 @@ def test_service_confirms_saves_and_reloads(tmp_path):
     assert not again.profile.confirmed and not (tmp_path / "mesa.json").exists()
     # La mesa de antes no se pierde: queda una copia por si la nueva sale peor.
     assert Profile.load(tmp_path / "mesa.anterior.json") == service.profile
+    assert again.status()["calibration"]["previous"]
+    # «Volver a la mesa anterior» la recupera ya confirmada, y se puede deshacer.
+    again.restore_profile()
+    assert again.profile == service.profile and again.profile.confirmed
+    assert (tmp_path / "mesa.json").exists()
+    again.forget("mesa")
+    assert not (tmp_path / "mesa.json").exists() and (tmp_path / "mesa.anterior.json").exists()
+
+
+def test_restoring_without_a_previous_table_says_so(tmp_path):
+    with pytest.raises(Exception, match="anterior"):
+        Service(folder=tmp_path).restore_profile()
 
 
 def test_only_a_confirmed_profile_is_used(tmp_path):
@@ -135,12 +147,14 @@ def test_a_seat_never_seen_whole_does_not_block_forever(monkeypatch):
 def test_tidy_removes_invented_rivals():
     from farol.vision.profile import SeatRegions
 
-    profile = Profile(seats=[
-        SeatRegions(name=(0.1, 0.1, 0.1, 0.03), stack=(0.1, 0.13, 0.1, 0.03)),
-        SeatRegions(stack=(0.5, 0.13, 0.1, 0.03)),  # sin nombre: «Rival 3»
-        SeatRegions(name=(0.11, 0.1, 0.1, 0.03), stack=(0.11, 0.13, 0.1, 0.03)),  # el mismo sitio otra vez
-        SeatRegions(name=(0.8, 0.1, 0.1, 0.03), stack=(0.8, 0.13, 0.1, 0.03)),
-    ])
+    profile = Profile(
+        seats=[
+            SeatRegions(name=(0.1, 0.1, 0.1, 0.03), stack=(0.1, 0.13, 0.1, 0.03)),
+            SeatRegions(stack=(0.5, 0.13, 0.1, 0.03)),  # sin nombre: «Rival 3»
+            SeatRegions(name=(0.11, 0.1, 0.1, 0.03), stack=(0.11, 0.13, 0.1, 0.03)),  # el mismo sitio otra vez
+            SeatRegions(name=(0.8, 0.1, 0.1, 0.03), stack=(0.8, 0.13, 0.1, 0.03)),
+        ]
+    )
     assert profile.tidy() and [s.name[0] for s in profile.seats] == [0.1, 0.8]
     assert not profile.tidy()
 

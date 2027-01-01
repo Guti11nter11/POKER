@@ -146,8 +146,10 @@ def _plain(text: str) -> str:
 _AWAY_BANNER = "saliodelamesa"
 #: Cifras que OCR pone en lugar de letras parecidas («SAL1Ó», «CASIN0»).
 _LOOK_ALIKE = str.maketrans("01", "oi")
-#: Rótulos y mandos de la app que no son nombres de nadie.
-_UI_WORDS = {"casino", "caslno", "levantarse", "levantate", "recompra", "esperando"}
+#: Rótulos y mandos de la app que no son nombres de nadie, con las lecturas de OCR que se han visto («CASIND»).
+_UI_WORDS = {"casino", "caslno", "casind", "levantarse", "levantate", "recompra", "esperando"}
+#: Lo que nunca se pega a un nombre partido: estados y rótulos cortos de la placa.
+_NOT_PIECES = {"sb", "bb", "ai", "sit", "out", "fold", "d"}
 
 
 def _piece_of(word: str, target: str, shortest: int = 6) -> bool:
@@ -155,7 +157,9 @@ def _piece_of(word: str, target: str, shortest: int = 6) -> bool:
     n = len(word)
     if n < shortest:
         return False
-    slack = 1 if n < 10 else 2
+    # Un trozo corto tiene que casar tal cual: con una letra de margen, nombres de verdad como «Saliou» u «Odelia»
+    # se tomaban por el cartel y el jugador desaparecía.
+    slack = 0 if n < 8 else 1 if n < 12 else 2
     for size in range(n - slack, min(len(target), n + slack) + 1):
         if any(_edits(word, target[i : i + size]) <= slack for i in range(len(target) - size + 1)):
             return True
@@ -178,9 +182,12 @@ def _is_away(text: str) -> bool:
 
 @lru_cache(maxsize=2000)
 def _is_ui_label(text: str) -> bool:
-    """Elementos de interfaz conocidos, tolerando una letra mal leída en «CASINO» («CASIN0», «GASINO»)."""
+    """Elementos de interfaz conocidos, tolerando la primera letra mal leída en «CASINO» («GASINO», «OASINO»).
+
+    Nada más suelto: «Casini», «Casimo» o «Casio» son nombres de jugadores de verdad.
+    """
     for word in _plain(text).translate(_LOOK_ALIKE).split():
-        if word in _UI_WORDS or (5 <= len(word) <= 7 and _edits(word, "casino") <= 1):
+        if word in _UI_WORDS or (len(word) == 6 and word[1:] == "asino" and word[0] in "cgo"):
             return True
     return False
 
@@ -206,8 +213,11 @@ def _mark_away_seats(seats: list[Seat], texts: list[SeenText]) -> None:
 
 
 def _clean_name(text: str) -> str:
-    """«KRISUNO 15028», «Fernili8 704»: cifras sueltas detrás del nombre son restos de las fichas."""
-    cut = re.sub(r"(?:\s+[\d.,]+)+$", "", text).strip()
+    """«KRISUNO 15028», «Fernili8 704»: cifras sueltas detrás del nombre son restos de las fichas.
+
+    Solo de tres cifras o más, o con separador de miles: «Rival 3» o «Ana 23» se quedan como están.
+    """
+    cut = re.sub(r"(?:\s+(?:\d{3,}|\d{1,3}(?:[.,]\d{3})+))+$", "", text).strip()
     return cut if sum(c.isalpha() for c in cut) >= 2 else text
 
 
@@ -227,7 +237,10 @@ def _join_pieces(texts: list[SeenText]) -> list[SeenText]:
                 tail = b.text.strip()
                 if b is a or not 1 <= len(tail) <= 4 or not tail.isalnum() or pure_amount(tail) is not None:
                     continue
-                if _plain(tail) in _DEALER or not 0.75 <= b.box.h / max(1, a.box.h) <= 1.33:
+                plain = _plain(tail)
+                if plain in _DEALER or plain in _NOT_PIECES or plain in _UI_WORDS or _OUT.match(plain):
+                    continue
+                if _ALL.match(plain) or not 0.75 <= b.box.h / max(1, a.box.h) <= 1.33:
                     continue
                 gap = b.box.x - (a.box.x + a.box.w)
                 level = abs(_center(a.box)[1] - _center(b.box)[1])
@@ -604,6 +617,8 @@ class _Table:
         self._name_line: dict[int, float] = {}
         #: Apuestas que no salen igual al leerlas otra vez.
         self.unsure_bets: list[str] = []
+        #: Fichas que solo se han podido leer con dudas: se avisa, pero no se deja de aconsejar por ellas.
+        self.unsure_stacks: list[str] = []
 
     @cached_property
     def _everywhere(self) -> tuple[list[SeenCard], list[SeenCard]]:
@@ -1271,6 +1286,8 @@ class _Table:
                 if not seat.in_hand:
                     continue
             seat.regions = {"name": p.name.box, "stack": p.stack.box}
+            if p.stack.score <= 0.45 and pure_amount(p.stack.text) is not None:
+                self.unsure_stacks.append(f"Las fichas de {seat.name} se leen con dudas ({p.stack.text}).")
             self._name_line[id(seat)] = _center(p.name.box)[1]
             if i in holders:
                 seat.regions["cards"] = holders[i]
@@ -1762,6 +1779,8 @@ class _Table:
             say("Hay botones, pero todavía no es tu turno.")
         for note in self.unsure_bets:
             scores.append(0.5)
+            say(note)
+        for note in self.unsure_stacks:
             say(note)
         if view.pot is None:
             say("No encuentro el bote.")

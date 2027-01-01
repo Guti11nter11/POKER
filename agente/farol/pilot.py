@@ -461,14 +461,16 @@ class Pilot:
         """Todo lo que la página necesita para dibujar lo que ve y piensa el piloto."""
         v = self._view
         size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
+        # Sin captura, la última lectura ya no vale: no se puede decir que te toca.
+        turn = bool(v.my_turn) and self.state["phase"] != "ciego"
         return {
             **self.state,
             "size": size,
             "confidence": round(v.confidence, 3),
             "seen": _boxes(v),
             # Te toca según la pantalla, haya consejo o no: la página lo dice siempre, y lo que cuesta seguir.
-            "turn": bool(v.my_turn),
-            "to_call": v.to_call,
+            "turn": turn,
+            "to_call": v.to_call if turn else None,
         }
 
 

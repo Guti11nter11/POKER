@@ -117,7 +117,7 @@ class Service:
             "running": pilot is not None,
             "settings": self.settings,
             "learned": bool(self.profile.buttons),
-            "calibration": self.calibrator.state(self.profile),
+            "calibration": self._calibration_state(),
             "rivals": self.rivals.all(),
             "history": self._history.data["hands"],
             "pilot": pilot.snapshot() if pilot else None,
@@ -269,9 +269,32 @@ class Service:
 
     def _keep_old_profile(self) -> None:
         """Antes de olvidar la mesa aprendida se guarda una copia en `mesa.anterior.json`: si la nueva sale peor,
-        se puede volver a la de antes renombrando el archivo. Solo se guarda la última."""
+        se vuelve a la de antes con «Volver a la mesa anterior». Solo se guarda la última."""
         if self._profile_path.exists():
-            self._profile_path.replace(self._profile_path.with_name("mesa.anterior.json"))
+            self._profile_path.replace(self._previous_profile)
+
+    def restore_profile(self) -> None:
+        """Vuelve a la mesa aprendida anterior. La de ahora, si la hay, pasa a ser la anterior: se puede deshacer."""
+        with self._lock:
+            old = self._previous_profile
+            if not old.exists():
+                raise SourceError("No hay ninguna mesa anterior guardada.")
+            try:
+                profile = Profile.load(old)
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                raise SourceError("La mesa anterior está dañada: vuelve a calibrar.") from e
+            profile.confirmed = True
+            swap = old.with_name("mesa.cambio.json")
+            if self._profile_path.exists():
+                self._profile_path.replace(swap)
+            old.replace(self._profile_path)
+            if swap.exists():
+                swap.replace(old)
+            profile.save(self._profile_path)
+            self.profile = profile
+            self.calibrator.reset()
+        self._calibration_changed()
+        self.notify(self.status())
 
     def recalibrate(self) -> None:
         """Olvida las zonas y vuelve a aprenderlas desde cero."""
@@ -303,7 +326,15 @@ class Service:
                 pass
 
     def _calibration_changed(self) -> None:
-        self.notify({"type": "calibracion", "calibration": self.calibrator.state(self.profile)})
+        self.notify({"type": "calibracion", "calibration": self._calibration_state()})
+
+    def _calibration_state(self) -> dict:
+        # `previous`: hay una mesa anterior guardada y la página puede ofrecer volver a ella.
+        return {**self.calibrator.state(self.profile), "previous": self._previous_profile.exists()}
+
+    @property
+    def _previous_profile(self) -> Path:
+        return self._profile_path.with_name("mesa.anterior.json")
 
     # --- Por dentro -------------------------------------------------------------------------------
 
