@@ -425,3 +425,20 @@ fn says_who_speaks_last() {
     let flop = reasons(&decide(hand(&[2000, 2000], 0, "9c 8c", "Ah 7d 2c", "r60 c x")));
     assert!(flop.contains("Tienes posición: hablas el último"), "{flop}");
 }
+
+/// En torneo, justo antes de cobrar, pagar un all-in con AK ya no compensa; lejos de cobrar, sí. Con QQ, siempre.
+#[test]
+fn near_the_money_risks_less() {
+    let spot = |cards: &str, prizes: Value| {
+        let h = hand(&[400; 6], 0, cards, "", "r400 f f");
+        ask(json!({ "op": "think", "hand": h, "opts": { "seed": 7, "samples": 8000, "prizes": prizes } })).unwrap()
+    };
+    let far = json!({ "left": 194, "paid": 20 });
+    let bubble = json!({ "left": 22, "paid": 20 });
+    assert_eq!(spot("Ac Kd", far.clone())["action"], "c");
+    let close = spot("Ac Kd", bubble.clone());
+    assert_eq!(close["action"], "f");
+    assert!(reasons(&close).contains("Quedan 22 y cobran 20"), "{}", reasons(&close));
+    assert_eq!(spot("Qs Qd", bubble)["action"], "c");
+    assert!(!reasons(&spot("Ac Kd", far)).contains("cobran"));
+}

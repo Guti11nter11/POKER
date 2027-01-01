@@ -14,6 +14,7 @@ use crate::game::{bit, Act, State, MAXP, PREFLOP};
 use crate::hands::{river_buckets, river_strength, Histogram, DEAD};
 use crate::model::{kind, respond, row_rank, spot, Oversize, Profile, KINDS, SPOTS};
 use crate::plan::{Plan, Probs};
+use crate::prize::{Curve, Prizes};
 use crate::rng::Rng;
 use crate::style::{Style, Traits};
 use std::cell::RefCell;
@@ -494,11 +495,13 @@ pub struct Settings {
     pub thorough: bool,
     /// Manera de jugar elegida; de serie, la que más gana.
     pub style: Style,
+    /// En torneo, cuántos quedan y cuántos cobran: las fichas se cuentan en premio.
+    pub prizes: Option<Prizes>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1, thorough: false, style: Style::default() }
+        Settings { samples: 12_000, boards: 160, book_weight: 0.02, step: 1, seed: 1, thorough: false, style: Style::default(), prizes: None }
     }
 }
 
@@ -730,6 +733,16 @@ impl<'a> Tracker<'a> {
 
     /// Juega `cfg.samples` manos más con cada opción que siga teniendo posibilidades. `spare` son las
     /// fichas que la manera de jugar permite ceder: las opciones que estén a esa distancia no se descartan.
+    /// Tus fichas ahora y la media de los demás al empezar la mano, para contar en premio.
+    pub fn prize_curve(&self, p: Prizes) -> Curve {
+        let s = &self.state;
+        let hero = self.hero as usize;
+        let rivals: Vec<f32> = (0..s.n as usize).filter(|&q| q != hero).map(|q| (s.stack[q] + s.paid[q]) as f32).filter(|&x| x > 0.0).collect();
+        let me = s.stack[hero] as f32;
+        let others = if rivals.is_empty() { me.max(1.0) } else { rivals.iter().sum::<f32>() / rivals.len() as f32 };
+        p.curve(me, others)
+    }
+
     fn simulate(&self, cfg: &Settings, cands: &[(Act, usize)], spare: f32, tally: &mut Tally) -> Result<(), String> {
         const BATCH: u32 = 250;
         let s = &self.state;
@@ -743,6 +756,7 @@ impl<'a> Tracker<'a> {
             .map(|p| Alias::new(&self.ranges[p as usize]).map(|a| (p as usize, a)).ok_or("rango vacío"))
             .collect::<Result<_, _>>()?;
         let play = Playout { plan: self.plan, hero: self.hero, factors: &self.factors };
+        let prize = cfg.prizes.map(|p| self.prize_curve(p));
         if tally.sum.len() != n || tally.deals == 0 {
             *tally = Tally { alive: vec![true; n], sum: vec![0.0; n], squares: vec![0.0; n], count: vec![0; n], batches: vec![vec![]; n], ..Default::default() };
         }
@@ -777,7 +791,8 @@ impl<'a> Tracker<'a> {
                     }
                     let mut t = s.clone();
                     t.apply(act);
-                    let x = play.run(t, &d.rows, &d.rank, s.paid[hero], &mut Rng::new(seed)) as f64;
+                    let won = play.run(t, &d.rows, &d.rank, s.paid[hero], &mut Rng::new(seed));
+                    let x = prize.map_or(won, |c| c.map(won)) as f64;
                     part[i] += x;
                     squares[i] += x * x;
                 }

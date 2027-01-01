@@ -12,5 +12,6 @@ pub mod infer;
 pub mod model;
 pub mod names;
 pub mod plan;
+pub mod prize;
 pub mod rng;
 pub mod style;

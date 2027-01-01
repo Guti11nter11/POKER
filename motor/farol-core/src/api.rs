@@ -13,6 +13,7 @@ use crate::infer::{infer, Snapshot};
 use crate::model::Profile;
 use crate::names::{describe, hand_name};
 use crate::plan::Plan;
+use crate::prize::Prizes;
 use crate::rng::Rng;
 use crate::style::{lean_towards, Style};
 use serde::{Deserialize, Serialize};
@@ -251,12 +252,14 @@ pub struct ThinkOpts {
     pub style: Style,
     /// Cómo son sus amigos: normales, pagan, serios o locos.
     pub friends: String,
+    /// En torneo, cuántos quedan y cuántos cobran; sin esto se juega por fichas.
+    pub prizes: Option<Prizes>,
 }
 
 impl Default for ThinkOpts {
     fn default() -> Self {
         let s = Settings::default();
-        ThinkOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None, more: false, style: Style::default(), friends: String::new() }
+        ThinkOpts { samples: s.samples, boards: s.boards, seed: s.seed, ranges: true, raises: None, more: false, style: Style::default(), friends: String::new(), prizes: None }
     }
 }
 
@@ -272,12 +275,13 @@ pub fn think(plan: &Plan, h: &HandIn, opts: &ThinkOpts) -> Result<Value, String>
     // en las simulaciones/descartes siguen iguales. En particular, el estilo cambia el margen
     // de riesgo y puede haber descartado opciones que otro estilo todavía necesita comparar.
     let id = format!(
-        "{} {:?} {} {:?} {}",
+        "{} {:?} {} {:?} {} {:?}",
         serde_json::to_string(h).map_err(|e| e.to_string())?,
         opts.raises,
         opts.friends,
         opts.style,
-        opts.boards
+        opts.boards,
+        opts.prizes
     );
     let (old, mut tally) = THOUGHT.take();
     if !opts.more || old != id {
@@ -295,7 +299,7 @@ fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Res
     p.profiles.iter_mut().for_each(|x| lean_towards(x, &opts.friends));
     let mut t = Tracker::new(plan, &p.hand, &p.profiles);
     t.replay(&p.hand.actions)?;
-    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, thorough: opts.more, style: opts.style, ..Default::default() };
+    let cfg = Settings { samples: opts.samples.max(250), boards: opts.boards.max(8), step: p.step, seed: opts.seed, thorough: opts.more, style: opts.style, prizes: opts.prizes, ..Default::default() };
     let s = &t.state;
     let bb = p.hand.bb as f32;
     let opponents: Vec<Value> = (0..s.n)
@@ -368,7 +372,11 @@ fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Res
                 "cost_bb": round(((usual.ev - best.ev) / bb).max(0.0), 3),
             });
         }
-        out["reasons"] = json!(reasons(&d, s, &made, bb, odds, &opponents));
+        let mut why = reasons(&d, s, &made, bb, odds, &opponents);
+        if let Some(line) = opts.prizes.and_then(|z| prize_line(z, t.prize_curve(z), s)) {
+            why.insert(1, line);
+        }
+        out["reasons"] = json!(why);
     }
     out["equity"] = json!(round(tally.equity(), 4));
     out["hand"] = json!(made);
@@ -483,6 +491,22 @@ fn position(s: &State, opps: &[Value]) -> Option<String> {
     } else {
         None
     }
+}
+
+/// En torneo, si el premio cambia las cuentas: cuánto más cuesta perderlo todo que doblar.
+fn prize_line(z: Prizes, c: crate::prize::Curve, s: &State) -> Option<String> {
+    let me = s.stack[s.to_act as usize] as f32;
+    let risk = c.risk(me);
+    let place = if z.left <= z.paid {
+        format!("Ya estás en premios (quedan {}, cobran {})", z.left, z.paid)
+    } else {
+        format!("Quedan {} y cobran {}", z.left, z.paid)
+    };
+    if risk < 1.1 {
+        return (z.left <= 2 * z.paid).then(|| format!("{place}: aún se juega casi igual que por fichas."));
+    }
+    let times = format!("{:.1}", risk).replace('.', ",");
+    Some(format!("{place}: perder tus fichas te costaría {times} veces lo que ganas doblándolas, así que arriesgo menos en los all-in."))
 }
 
 /// Con 10 ciegas o menos, antes del flop, el torneo se juega a todo o nada: se avisa.
