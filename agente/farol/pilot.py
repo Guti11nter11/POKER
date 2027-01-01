@@ -231,6 +231,11 @@ class Pilot:
         # Seguro: si la mano ya no se entiende, no se dibuja la de antes con cifras viejas (salían un bote de 300
         # con 3.236 en la mesa y un rival de más). Mejor la mesa vacía y el aviso.
         table = None if problem else self._table()
+        if table and self._drawn_pot_off(view, table):
+            # Seguro: la mano entendida dice otro bote que la pantalla (un repartidor o unas ciegas de la mano
+            # anterior): no se dibuja con cifras inventadas.
+            table = None
+            notes.append("Lo que entiendo de esta mano no cuadra con la pantalla: no la dibujo para no liarte.")
         message = self._waiting(view, table) or message
         analysis = None if problem else self._ponder(table)
         busy = bool(analysis) and not settled(analysis)
@@ -258,6 +263,17 @@ class Pilot:
             grasp = max(0.1, 1 - (doubt - GRASP_FREE) / GRASP_SPAN)
             self.state["grasp"] = round(grasp, 2)
             self.state["grasp_why"] = "Alguna cantidad de la mesa no cuadra del todo."
+
+    @staticmethod
+    def _drawn_pot_off(view: TableView, table: dict) -> bool:
+        """El bote de la mano entendida no es el de la pantalla, ni contando las apuestas ni sin contarlas."""
+        state = table["view"]
+        if view.pot is None or state["over"]:
+            return False
+        on_table = (view.hero_bet or 0.0) + sum(s.bet for s in view.seats)
+        drawn = state["pot"]
+        off = min(abs(drawn - view.pot), abs(drawn - view.pot - on_table))
+        return off > max(0.15 * view.pot, table["hand"]["bb"])
 
     @staticmethod
     def _waiting(view: TableView, table: dict | None) -> str | None:

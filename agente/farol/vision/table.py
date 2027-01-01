@@ -1310,6 +1310,8 @@ class _Table:
             and t.score > 0.45
             and not any(self._link(n.box, t.box, False) or self._link(n.box, t.box, True) for n in names)
         ]
+        # Primero las que parecen fichas (las más grandes); las apuestas sueltas del centro, después.
+        lonely.sort(key=lambda t: -(pure_amount(t.text) or 0))
         for t in lonely[:6]:
             b = t.box
             # Dos recortes: el texto gris sale en uno y no en el otro según por dónde se corte.
@@ -1351,6 +1353,12 @@ class _Table:
             seat.regions = {"name": p.name.box, "stack": p.stack.box}
             if p.stack.score <= 0.45 and pure_amount(p.stack.text) is not None:
                 self.unsure_stacks.append(f"Las fichas de {seat.name} se leen con dudas ({p.stack.text}).")
+            if p.stack.box.x <= 2 or p.stack.box.x + p.stack.box.w >= self.size[0] - 2:
+                # Cortadas en el borde de la zona capturada («4.90» salía 4,9): no se dan por buenas.
+                seat.stack = None
+                self.unsure_stacks.append(
+                    f"Las fichas de {seat.name} quedan cortadas en el borde: amplía un poco la zona de la pantalla."
+                )
             self._name_line[id(seat)] = _center(p.name.box)[1]
             if i in holders:
                 seat.regions["cards"] = holders[i]

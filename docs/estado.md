@@ -573,6 +573,18 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   65 ms). «min», «max», «ma», «mi» ya no son nombres. Ahora: 7 jugadores, bote 815, ante 20, duda 0,55.
 - 321 pruebas.
 
+### Últimas capturas con la versión vieja (1 de enero, 17:35)
+
+- El usuario avisa de que **no había actualizado**: todas las capturas desde las 16:55 eran de la versión de la
+  mañana. Con la versión actual se leen bien. Aun así, de ellas salen tres arreglos más (324 pruebas):
+  - `_rescue_names` mira primero las fichas más grandes: con cuatro apuestas sueltas delante, no llegaba a las
+    de CAMALEON838 (11.340) y su apuesta de 250 se le daba a PUNTEROYFLAN.
+  - Fichas cortadas en el borde de la zona capturada («4.90» salía 4,9): no se dan por buenas y se avisa de
+    ampliar la zona.
+  - `Pilot._drawn_pot_off`: si el bote de la mano entendida no es el de la pantalla, no se dibuja la mano.
+- **Siguiente chat:** que el usuario pruebe la versión actual; si algo falla, pedirle `%APPDATA%\Farol\mesa.json`
+  y la captura de «Guardar captura» (o `capturas/fallo-*.png` y `registro/errores.txt`).
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
