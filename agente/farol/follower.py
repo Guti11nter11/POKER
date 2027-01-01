@@ -10,9 +10,10 @@ from __future__ import annotations
 import math
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .brain import Brain, BrainError
+from .limits import MAX_PLAYERS
 from .storage import Rivals
 from .vision.text import parse_amount
 from .vision.types import Seat, TableView
@@ -189,14 +190,17 @@ class Follower:
             hand["players"][0]["cards"] = list(hole)
 
     def _open(self, view: TableView) -> None:
-        seats = view.seats
+        # Los avisos de salida identifican asientos que ya no participan en manos nuevas.
+        seats = [s for s in view.seats if not s.left_table]
+        if len(seats) != len(view.seats):
+            view = replace(view, seats=seats)
         bets = [view.hero_bet, *(s.bet for s in seats)]
         preflop = not view.board
         n = len(seats) + 1
         if n < 2:
             raise Unsure("no veo a ningún rival en la mesa")
-        if n > 9:
-            raise Unsure(f"veo {n} jugadores y como mucho pueden ser 9")
+        if n > MAX_PLAYERS:
+            raise Unsure(f"veo {n} jugadores y como mucho pueden ser {MAX_PLAYERS}")
         inside = [True, *(s.in_hand is not False for s in seats)]
         middle = max(0.0, view.pot - sum(bets)) if view.board and view.pot else 0.0
         blinds = self._possible_blinds(view, bets)
@@ -305,7 +309,13 @@ class Follower:
         free = list(view.seats)
         centers = [p.center for p in self.players[1:]]
         gaps = [_distance(a, b) for k, a in enumerate(centers) for b in centers[k + 1 :]]
-        limit = min(gaps) / 2 if gaps else float("inf")
+        # Un asiento marcado como abandonado solo se conserva durante la mano que ya estaba abierta.
+        # Si no pertenece a ninguno de los jugadores de esta mano, no puede emparejarse con otro.
+        limit = min(gaps) / 2 if gaps else max((max(s.box.w, s.box.h) for s in view.seats), default=0) * 1.5
+        free = [
+            s for s in free
+            if not s.left_table or any(_distance(s.box.center, center) <= limit for center in centers)
+        ]
         for i, center in enumerate(centers, 1):
             near = min(free, key=lambda s: _distance(s.box.center, center), default=None)
             if near and _distance(near.box.center, center) <= limit:
