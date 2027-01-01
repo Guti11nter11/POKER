@@ -7,7 +7,7 @@ import { $, el, icon, money as chips, openDialog, parseNumber, store, svg } from
 
 const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
 /** Momentos en los que hace falta que la persona mire. */
-const ALARM = ['duda', 'ciego'];
+const ALARM = ['duda', 'ciego', 'fallo'];
 /** Estados en los que hay una acción estimada: provisional mientras piensa o estable al terminar. */
 const ADVICE_PHASES = ['pensando', 'consejo'];
 

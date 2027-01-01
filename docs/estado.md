@@ -515,6 +515,17 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   mesas, así que se puede deshacer.
 - Sin hacer: una `FakeApp` con antes para jugar manos enteras con ellos.
 
+### Farol se paraba en la partida (1 de enero, 16:55)
+
+- El usuario probó la versión nueva y el piloto se paró con `StopIteration` en `_regional_dealer`: con la mesa
+  aprendida, repartía alguien que se sentó después de calibrar (`_newcomers`, con `SeatRegions()` que no está en el
+  perfil) y se buscaba su sitio en el perfil con `next` sin valor por defecto. Igual en `_guess_cards`. Ahora
+  `_profile_index` devuelve `None` y no se apunta nada para el perfil.
+- **Red de seguridad:** `Pilot.run` salta cualquier fallo inesperado (hasta `MAX_FAILURES` = 20 seguidos): lo
+  dice en la página (fase «fallo», con pitido doble y sin «TE TOCA»), guarda la imagen en
+  `capturas/fallo-*.png` (la primera de cada racha) y el detalle en `registro/errores.txt`, y sigue mirando.
+- 317 pruebas.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.

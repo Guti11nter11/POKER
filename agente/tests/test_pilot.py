@@ -300,3 +300,39 @@ def test_confidence_drops_when_the_hand_does_not_add_up(brain, tmp_path):
         if told[-1]["phase"] == "consejo":
             break
     assert told[-1]["phase"] == "consejo" and told[-1]["grasp"] == 1.0 and told[-1]["grasp_why"] == ""
+
+
+def test_an_unexpected_error_is_skipped_saved_and_told(brain, tmp_path):
+    """Un fallo que no se esperaba (en la partida del usuario, un StopIteration al leer la mesa aprendida) paraba el
+    piloto entero. Ahora se salta: la página lo dice, se guardan la imagen y el detalle, y se sigue mirando."""
+    pilot, source, told, _ = make(brain, tmp_path)
+    pilot.error_folder = tmp_path
+    calls = []
+
+    def flaky(img):
+        calls.append(1)
+        if len(calls) == 1:
+            raise StopIteration  # el fallo de verdad
+        pilot.stop()
+        return source.view
+
+    source.interpret = flaky
+    pilot.run()
+    assert len(calls) == 2  # siguió mirando después del fallo
+    failed = next(t for t in told if t["phase"] == "fallo")
+    assert "StopIteration" in failed["message"] and not failed["turn"]
+    assert len(list((tmp_path / "capturas").glob("fallo-*.png"))) == 1
+    assert "StopIteration" in (tmp_path / "registro" / "errores.txt").read_text("utf-8")
+
+
+def test_the_pilot_stops_if_it_fails_every_time(brain, tmp_path):
+    pilot, source, told, _ = make(brain, tmp_path)
+
+    def broken(img):
+        raise RuntimeError("siempre")
+
+    source.interpret = broken
+    pilot._stop.wait = lambda pause: None  # sin esperas entre vueltas
+    with pytest.raises(RuntimeError):
+        pilot.run()
+    assert told[-1]["phase"] == "fallo"

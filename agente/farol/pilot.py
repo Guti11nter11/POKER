@@ -10,8 +10,10 @@ from __future__ import annotations
 import copy
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -45,6 +47,8 @@ SAMPLES_PER_TICK = 1_000
 SLICE = 0.025
 #: Cada cuánto se guardan los tiempos medidos, en segundos.
 FLUSH = 5.0
+#: Fallos inesperados seguidos que se saltan antes de dar el piloto por parado: uno suelto no puede parar Farol.
+MAX_FAILURES = 20
 #: Manos simuladas a partir de las cuales el resultado ya no cambia.
 ENOUGH = 400_000
 
@@ -114,6 +118,11 @@ class Pilot:
         #: Por qué no hay consejo todavía en este turno (lectura, duda, no_cuadra, seguidor).
         self._why: str | None = None
         self._flushed = time.monotonic()
+        #: Carpeta de datos donde se guardan la imagen y el detalle de un fallo inesperado (la pone el servicio).
+        self.error_folder: Path | None = None
+        self._failures = 0
+        #: La última imagen capturada, aunque no se haya llegado a leer: es la que hay que guardar si falla.
+        self._grabbed: np.ndarray | None = None
         #: Número de la mano en curso, fichas con las que se empezó y ciega grande.
         self._stake: tuple[int, float, float] | None = None
         #: Con cuántas fichas se sentó: lo que se suele volver a comprar.
@@ -139,9 +148,17 @@ class Pilot:
         while not self._stop.is_set():
             try:
                 pause = self.tick()
+                self._failures = 0
             except SourceError as e:
                 self._tell("ciego", str(e))
                 pause = 2.0
+            except Exception as e:
+                # Un fallo de lectura o de cálculo que no se esperaba: se apunta, se avisa y se sigue mirando.
+                # Solo si se repite sin parar se da el piloto por parado (el servicio lo dice en la página).
+                self._failures += 1
+                if self._failures > MAX_FAILURES:
+                    raise
+                pause = self._failed(e)
             if clock.enabled and time.monotonic() - self._flushed > FLUSH:
                 clock.flush()
                 self._flushed = time.monotonic()
@@ -150,6 +167,44 @@ class Pilot:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def _failed(self, error: Exception) -> float:
+        """Avisa de un fallo inesperado, guarda la imagen y el detalle para poder arreglarlo, y vuelve a empezar."""
+        traceback.print_exc()
+        saved = self._keep_failure(error)
+        self._thought = None
+        where = " He guardado la imagen en la carpeta de capturas de Farol: pásasela a quien lo arregle."
+        where = where if saved else ""
+        self._tell(
+            "fallo",
+            f"Algo ha fallado al leer la mesa ({type(error).__name__}) y me lo he saltado. "
+            f"No te fíes de esta jugada.{where}",
+            analysis=None,
+            busy=False,
+        )
+        return 1.0
+
+    def _keep_failure(self, error: Exception) -> bool:
+        """Guarda la imagen (solo la del primer fallo de una racha) y el detalle en `registro/errores.txt`."""
+        if self.error_folder is None:
+            return False
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        try:
+            saved = False
+            if self._grabbed is not None and self._failures == 1:
+                from PIL import Image
+
+                shots = self.error_folder / "capturas"
+                shots.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(self._grabbed).save(shots / f"fallo-{stamp}.png")
+                saved = True
+            log = self.error_folder / "registro" / "errores.txt"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(f"--- {stamp}\n{''.join(traceback.format_exception(error))}\n")
+            return saved
+        except OSError:
+            return False
 
     # --- Una vuelta --------------------------------------------------------------------------------
 
@@ -244,6 +299,7 @@ class Pilot:
         """
         with clock.phase("captura"):
             img = self.source.grab()
+        self._grabbed = img
         profile = getattr(self.reader, "profile", None)
         changes: dict | None = None
         with clock.phase("comparar"):
@@ -462,7 +518,7 @@ class Pilot:
         v = self._view
         size = [self.frame.shape[1], self.frame.shape[0]] if self.frame is not None else [0, 0]
         # Sin captura, la última lectura ya no vale: no se puede decir que te toca.
-        turn = bool(v.my_turn) and self.state["phase"] != "ciego"
+        turn = bool(v.my_turn) and self.state["phase"] not in ("ciego", "fallo")
         return {
             **self.state,
             "size": size,

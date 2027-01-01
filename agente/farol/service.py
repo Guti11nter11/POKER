@@ -346,7 +346,9 @@ class Service:
             return Link(self._load_brain(), self.rivals, Options(), self._changed, self._hand)
         source = open_source(chosen)
         reader, brain = self._load_tools()
-        return Pilot(source, _WithProfile(reader, self), brain, self.rivals, Options(), self._changed, self._hand)
+        pilot = Pilot(source, _WithProfile(reader, self), brain, self.rivals, Options(), self._changed, self._hand)
+        pilot.error_folder = self.folder
+        return pilot
 
     def _load_brain(self) -> Brain:
         if self._brain is None:

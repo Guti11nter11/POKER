@@ -439,3 +439,16 @@ def test_the_stack_is_below_the_name_never_above():
     name = Box(530, 310, 54, 14)
     assert _Table._link(name, Box(517, 301, 16, 12), False) is None
     assert _Table._link(name, Box(540, 322, 43, 15), False) is not None
+
+
+def test_a_newcomer_dealing_does_not_stop_farol():
+    """Con la mesa aprendida, si repartía alguien que se sentó después de calibrar, buscar su sitio en el perfil
+    lanzaba StopIteration y Farol se paraba entero (partida del usuario, 1 de enero)."""
+    img = np.zeros((600, 1000, 3), np.uint8)
+    reader = TableReader()
+    table = _Table(reader, img, (1000, 600), Profile(seats=[SeatRegions(name=(0.1, 0.1, 0.1, 0.05))]))
+    table.view.hole = ["As", "Kd"]
+    newcomer = Seat(Box(700, 300, 90, 40), name="Nuevo", stack=500)
+    reader.dealer_seen = (("As", "Kd"), Box(800, 310, 20, 20), 1)
+    table._regional_dealer([newcomer], [SeatRegions()], [])
+    assert newcomer.dealer and not table.view.learned

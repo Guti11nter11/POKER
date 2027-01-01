@@ -1516,8 +1516,8 @@ class _Table:
             seats[i].in_hand = self._card(self.img, box) is not None
             if seats[i].in_hand:
                 seats[i].regions["cards"] = box
-                k = next(k for k, r in enumerate(self.profile.seats) if r is fixed[i])
-                self.view.learned[f"seats.{k}.cards"] = self.profile.to_region(box, self.size)
+                if (k := self._profile_index(fixed[i])) is not None:
+                    self.view.learned[f"seats.{k}.cards"] = self.profile.to_region(box, self.size)
 
     def _bet(self, texts: list[SeenText], box: Box, what: str) -> float:
         """Apuesta de una región fija: la cantidad sola que mejor cae dentro, comprobada leyéndola otra vez.
@@ -1667,9 +1667,14 @@ class _Table:
             return
         seats[i].dealer = True
         seats[i].regions["dealer"] = box
-        if not fixed[i].dealer:
-            k = next(k for k, r in enumerate(profile.seats) if r is fixed[i])
+        # Quien se sentó después de calibrar todavía no está en el perfil: su sitio se aprende con sus datos.
+        # Buscarlo a la fuerza paraba Farol entero (StopIteration) cuando era él quien repartía.
+        if not fixed[i].dealer and (k := self._profile_index(fixed[i])) is not None:
             view.learned[f"seats.{k}.dealer"] = profile.to_region(box, self.size, 0.2)
+
+    def _profile_index(self, regions: SeatRegions) -> int | None:
+        """Qué asiento del perfil es este; `None` si no está en él (alguien que se sentó después)."""
+        return next((k for k, r in enumerate(self.profile.seats) if r is regions), None)
 
     def _inwards(self, box: Box, area: list[Box]) -> bool:
         """¿Está más cerca del centro de la mesa que el jugador al que pertenece?"""
