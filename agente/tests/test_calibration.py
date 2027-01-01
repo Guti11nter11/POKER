@@ -7,11 +7,22 @@ from drawn_table import standard_table
 
 from farol.calibration import Calibrator
 from farol.service import Service, _WithProfile
-from farol.vision.profile import VERSION, Profile
+from farol.vision.profile import VERSION, Profile, SeatRegions, away_region
 
 
 def _read(table, profile=None):
     return table.reader().interpret(table.img, profile)
+
+
+def test_legacy_profiles_watch_the_area_above_each_name_for_departure():
+    name = (0.30, 0.40, 0.12, 0.04)
+    profile = Profile(seats=[SeatRegions(name=name)])
+    state = away_region(name)
+    assert state is not None
+    assert ("estado", state) in profile.watched()
+    # La región derivada se calcula también para perfiles antiguos que no guardaban «away».
+    loaded = Profile.from_dict({"confirmed": True, "version": 2, "seats": [{"name": list(name)}]})
+    assert ("estado", state) in loaded.watched()
 
 
 def test_learns_the_table_from_a_good_reading():
