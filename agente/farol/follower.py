@@ -7,6 +7,7 @@ se ve no cuadra (sobre todo, lo que cuesta seguir), se dice en vez de inventarlo
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import statistics
@@ -17,6 +18,8 @@ from .limits import MAX_PLAYERS
 from .storage import Rivals
 from .vision.text import parse_amount
 from .vision.types import Seat, TableView
+
+log = logging.getLogger("farol")
 
 STREETS = {0: "preflop", 3: "flop", 4: "turn", 5: "river"}
 
@@ -147,6 +150,7 @@ class Follower:
         #: Manos empezadas y manos terminadas.
         self.opened = 0
         self.hands_seen = 0
+        self.hands_unlearned = 0  # manos que el motor no aceptó para aprender
 
     # --- Una lectura nueva ------------------------------------------------------------------------
 
@@ -180,7 +184,10 @@ class Follower:
         self.hands_seen += 1
         try:
             learned = self.brain.call("learn", hand=self._with_profiles(hand))
-        except BrainError:
+        except BrainError as e:
+            # Sin esto, una mano mal reconstruida dejaba de enseñar sin que nadie lo supiera.
+            self.hands_unlearned += 1
+            log.warning("No se ha podido aprender de la mano %s: %s", self.hands_seen, e)
             return
         named = [(i, p.name) for i, p in enumerate(self.players) if i and not p.name.startswith("Rival ")]
         for i, name in named:

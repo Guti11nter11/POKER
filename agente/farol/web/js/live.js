@@ -525,6 +525,11 @@ function scene({ situation: { hand, view, people = [] }, analysis, busy, phase }
   const label = analysis?.action && !busy && DECIDED.includes(phase) ? analysis.label : '';
   // Fichas en ciegas grandes: en torneo es lo que decide cuánto margen tiene cada uno.
   const depth = (p) => (hand.bb > 0 && !p.folded ? `${Math.round((p.stack + p.bet) / hand.bb)} ciegas` : '');
+  // Con 10 ciegas o menos el torneo es todo o nada: se avisa debajo de tus cartas.
+  const mine = (p) => {
+    const left = hand.bb > 0 && !p.folded ? Math.round((p.stack + p.bet) / hand.bb) : 0;
+    return left > 0 && left <= 10 ? `${depth(p)}: todo o nada` : depth(p);
+  };
   return {
     turn: view.over ? null : view.to_act,
     pot: view.pot,
@@ -533,7 +538,7 @@ function scene({ situation: { hand, view, people = [] }, analysis, busy, phase }
     seats: view.players.map((p, i) => ({
       name: p.name, stack: p.stack, bet: view.over ? 0 : p.bet, folded: p.folded, allIn: p.all_in, dealer: i === hand.button,
       cards: i === 0 ? hand.players[0].cards : null, won: 0,
-      made: i === 0 ? [view.hand, depth(p)].filter(Boolean).join(' · ') : '',
+      made: i === 0 ? [view.hand, mine(p)].filter(Boolean).join(' · ') : '',
       note: i === 0 ? label : rivalNote(people[i], depth(p)),
     })),
   };

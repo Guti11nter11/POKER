@@ -354,3 +354,37 @@ fn careful_players_avoid_big_swings() {
     let (safe, bold) = (think(-2), think(2));
     assert!(swing(&safe) <= swing(&bold), "{safe} {bold}");
 }
+
+fn reasons(d: &Value) -> String {
+    d["reasons"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect::<Vec<_>>().join(" | ")
+}
+
+/// Con pocas ciegas avisa de que es todo o nada; con muchas, no.
+#[test]
+fn warns_when_few_blinds_are_left() {
+    let short = reasons(&decide(hand(&[160; 6], 3, "Tc Td", "", "")));
+    assert!(short.contains("Te quedan 8 ciegas"), "{short}");
+    let deep = reasons(&decide(hand(&[2000; 6], 3, "Tc Td", "", "")));
+    assert!(!deep.contains("Te quedan"), "{deep}");
+}
+
+/// Dice de quién ha usado lo aprendido y de quién aún no sabe nada.
+#[test]
+fn says_which_rival_styles_it_used() {
+    let unknown = reasons(&decide(hand(&[2000, 2000], 1, "Ac Kd", "", "r60")));
+    assert!(unknown.contains("De J1 aún sé poco"), "{unknown}");
+    let mut profile = json!(null);
+    for _ in 0..20 {
+        let mut h = hand(&[2000, 2000], 0, "Ac Kd", "Ah 7d 2s 9c 4h", "r50 c x r60 c x r150 c x r300 c");
+        h["players"][1]["cards"] = json!(["8s", "6h"]);
+        if !profile.is_null() {
+            h["players"][1]["profile"] = profile.clone();
+        }
+        profile = ask(json!({ "op": "learn", "hand": h })).unwrap()["profiles"][1].clone();
+    }
+    let mut h = hand(&[2000, 2000], 1, "Ac Kd", "", "r60");
+    h["players"][1]["profile"] = profile;
+    let known = reasons(&decide(h));
+    assert!(known.contains("Tengo en cuenta cómo juega J1 (visto en 20 manos)"), "{known}");
+    assert!(!known.contains("aún sé poco"), "{known}");
+}

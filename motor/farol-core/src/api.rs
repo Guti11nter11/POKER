@@ -307,6 +307,7 @@ fn think_on(plan: &Plan, h: &HandIn, opts: &ThinkOpts, tally: &mut Tally) -> Res
                 "name": h.players[q as usize].name,
                 "width": round(range_width(r), 1),
                 "style": p.profiles[q as usize].style(),
+                "hands": p.profiles[q as usize].stats.hands,
             });
             if opts.ranges {
                 o["grid"] = json!(range_grid(r).iter().map(|&x| round(x, 2)).collect::<Vec<_>>());
@@ -453,9 +454,60 @@ fn reasons(d: &Decision, s: &State, made: &str, bb: f32, odds: f32, opps: &[Valu
         (Act::Fold, Some(p), _) => out.push(format!("Pagar costaría de media {} ciegas.", bbs(-p.ev / bb).trim_start_matches('+'))),
         _ => {}
     }
+    if let Some(line) = short_stack(d, s, bb) {
+        out.push(line);
+    }
+    out.extend(read_on_rivals(opps));
+    out
+}
+
+/// Con 10 ciegas o menos, antes del flop, el torneo se juega a todo o nada: se avisa.
+fn short_stack(d: &Decision, s: &State, bb: f32) -> Option<String> {
+    let me = s.to_act as usize;
+    let left = ((s.stack[me] + s.bet[me]) as f32 / bb).round() as i32;
+    if s.street != PREFLOP || left > 10 || left < 1 {
+        return None;
+    }
+    let best = d.choices[d.best].act;
+    let all_in = is_all_in(s, best) || (best == Act::Call && d.to_call >= s.stack[me]);
+    let tail = match best {
+        _ if all_in => "ir con todo es mejor que subir poco, que te dejaría sin margen para seguir",
+        Act::Fold => "lo normal es ir all-in o retirarse, y esta mano no da para ir con todo",
+        _ => "ojo: si entras a medias, lo normal es acabar con todo en el bote",
+    };
+    Some(format!("Te quedan {left} ciegas. Con tan pocas, {tail}."))
+}
+
+/// Qué parte del consejo sale de lo aprendido de cada rival, y de quién aún no se sabe nada.
+fn read_on_rivals(opps: &[Value]) -> Vec<String> {
+    let name = |o: &Value| o["name"].as_str().filter(|x| !x.is_empty()).unwrap_or("un rival").to_string();
+    let mut out = Vec::new();
+    let mut unknown = Vec::new();
     for o in opps {
-        if let Some(style) = o["style"].as_str() {
-            out.push(format!("{}: {style}.", o["name"].as_str().filter(|x| !x.is_empty()).unwrap_or("Rival")));
+        let Some(style) = o["style"].as_str() else {
+            unknown.push(name(o));
+            continue;
+        };
+        let label = style.split(':').next().unwrap_or(style);
+        let tip = match label {
+            "maníaco" => "sube con muchas manos flojas, así que compensa pagarle más",
+            "suelto y pagador" => "paga con demasiado, así que no le farolees y apuesta cuando tengas algo",
+            "agresivo" => "sube a menudo sin tener nada fuerte",
+            "pasivo" => "casi nunca sube, así que si lo hace suele tener algo",
+            "muy cerrado" => "solo entra con manos fuertes, así que respeta sus subidas",
+            "sólido" => "juega pocas manos y bien",
+            _ => "si sube, suele tenerlo",
+        };
+        let hands = o["hands"].as_u64().unwrap_or(0);
+        out.push(format!("Tengo en cuenta cómo juega {} (visto en {hands} manos): {label}, {tip}.", name(o)));
+    }
+    match unknown.len() {
+        0 => {}
+        n if n == opps.len() && n > 1 => out.push("De tus rivales aún sé poco: los trato como jugadores normales.".into()),
+        1 => out.push(format!("De {} aún sé poco: lo trato como un jugador normal.", unknown[0])),
+        _ => {
+            let last = unknown.pop().unwrap();
+            out.push(format!("De {} y {last} aún sé poco: los trato como jugadores normales.", unknown.join(", ")));
         }
     }
     out

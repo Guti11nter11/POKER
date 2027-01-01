@@ -609,6 +609,23 @@ asientos repetidos de `salio_de_la_mesa_2`). Arreglado de lo que encontró (314 
   ciegas (torneo: empujar o retirarse); 4) pendientes anteriores: ficha «D» amarilla, «ugg17», circulito de las
   casillas de decidir por adelantado.
 
+### Hecho: el consejo dice qué sabe de cada rival, y aviso de pocas ciegas (1 de enero, 19:40)
+
+- Motor (`api.rs`, `read_on_rivals`): en vez de «J1: agresivo.», el consejo dice «Tengo en cuenta cómo juega J1
+  (visto en 20 manos): suelto y pagador, paga con demasiado, así que no le farolees…», y de los que aún no tienen
+  12 manos, «De J1 aún sé poco: lo trato como un jugador normal». En la prueba, contra un pagador aprendido, subir
+  con AK rinde 8 ciegas en vez de 3,3: el perfil sí cambia las cuentas.
+- Motor (`short_stack`): antes del flop, con 10 ciegas o menos, «Te quedan 8 ciegas. Con tan pocas, ir con todo
+  es mejor que subir poco…» (o «…lo normal es ir all-in o retirarse…» si aconseja retirarse). En la mesa, debajo de
+  tus cartas, «8 ciegas: todo o nada».
+- `Follower.close`: si el motor no acepta una mano para aprender, ya no se pierde en silencio: se apunta en el
+  registro y se cuenta en `hands_unlearned`.
+- `farol.wasm` recompilado (con el rodeo de la biblioteca estándar de GitHub descrito arriba). 24 pruebas de API en
+  Rust (2 nuevas) y 325 de Python.
+- **Siguiente chat:** 1) que el usuario pruebe en la partida real si salen estas frases y si «manos vistas» sube
+  mano a mano (si no sube, pedir el registro: saldrá «No se ha podido aprender de la mano…»); 2) pendientes
+  anteriores: ficha «D» amarilla, «ugg17», circulito de las casillas de decidir por adelantado.
+
 ## Prioridades siguientes
 
 1. Probar en la mesa privada que «Salió de la mesa» se asocia siempre al asiento correcto, tanto con perfil antiguo como con perfil recién calibrado.
