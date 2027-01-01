@@ -62,7 +62,13 @@ def test_follows_real_hands(brain, follower, players, watch):
 
 def _capacity_view(rival_count, left=()):
     seats = [
-        Seat(Box(40 + i * 120, 100, 80, 36), name=f"Jugador{i}", stack=200, left_table=i in left)
+        Seat(
+            Box(40 + i * 120, 100, 80, 36),
+            name=f"Jugador{i}",
+            stack=200,
+            in_hand=False if i in left else True,
+            left_table=i in left,
+        )
         for i in range(rival_count)
     ]
     return TableView(
@@ -87,6 +93,15 @@ def test_visual_follower_ignores_departed_seats_before_counting_players(brain, t
     follower._open(_capacity_view(MAX_PLAYERS, left={3}))
     assert len(follower.players) == MAX_PLAYERS
     assert "Jugador3" not in [player.name for player in follower.players]
+
+
+def test_visual_follower_keeps_departed_player_until_current_hand_finishes(brain, tmp_path):
+    follower = Follower(brain, Rivals(tmp_path / "r.json"), fixed_blinds=(1, 2))
+    view = _capacity_view(MAX_PLAYERS - 1, left={3})
+    view.seats[3].in_hand = True  # todavía hay cartas en la mano que ya estaba en curso
+    follower._open(view)
+    assert len(follower.players) == MAX_PLAYERS
+    assert "Jugador3" in [player.name for player in follower.players]
 
 
 def test_visual_follower_rejects_eleven_real_players(brain, tmp_path):
