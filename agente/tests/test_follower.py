@@ -6,8 +6,9 @@ import random
 import pytest
 from fake_app import FakeApp
 
-from farol.follower import Follower, Unsure, blinds_from_bets, read_blinds, rough_blinds
+from farol.follower import MAX_PLAYERS, Follower, Unsure, blinds_from_bets, read_blinds, rough_blinds
 from farol.storage import Rivals
+from farol.vision.types import Box, Seat, TableView
 
 
 @pytest.fixture
@@ -57,6 +58,41 @@ def test_follows_real_hands(brain, follower, players, watch):
                 if watch == "cada acción" and not app.state["over"]:
                     follower.update(app.view())
     assert checked > 8
+
+
+def _capacity_view(rival_count, left=()):
+    seats = [
+        Seat(Box(40 + i * 120, 100, 80, 36), name=f"Jugador{i}", stack=200, left_table=i in left)
+        for i in range(rival_count)
+    ]
+    return TableView(
+        hole=["As", "Kd"],
+        pot=0,
+        hero_stack=200,
+        hero_dealer=True,
+        seats=seats,
+    )
+
+
+def test_visual_follower_accepts_ten_real_players(brain, tmp_path):
+    follower = Follower(brain, Rivals(tmp_path / "r.json"), fixed_blinds=(1, 2))
+    follower._open(_capacity_view(MAX_PLAYERS - 1))
+    assert len(follower.players) == MAX_PLAYERS
+    assert follower.players[0].name == "Tú"
+
+
+def test_visual_follower_ignores_departed_seats_before_counting_players(brain, tmp_path):
+    follower = Follower(brain, Rivals(tmp_path / "r.json"), fixed_blinds=(1, 2))
+    # Diez placas rivales visibles, pero una tiene el aviso «Salió de la mesa».
+    follower._open(_capacity_view(MAX_PLAYERS, left={3}))
+    assert len(follower.players) == MAX_PLAYERS
+    assert "Jugador3" not in [player.name for player in follower.players]
+
+
+def test_visual_follower_rejects_eleven_real_players(brain, tmp_path):
+    follower = Follower(brain, Rivals(tmp_path / "r.json"), fixed_blinds=(1, 2))
+    with pytest.raises(Unsure, match="como mucho pueden ser 10"):
+        follower._open(_capacity_view(MAX_PLAYERS))
 
 
 def test_missing_details_still_give_the_right_price(brain, follower):
